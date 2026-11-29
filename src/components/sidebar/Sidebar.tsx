@@ -11,7 +11,8 @@ import { PresenceDot } from "@/components/PresenceDot";
 import { NewGroupButton } from "@/components/NewGroupButton";
 import { NewDmButton } from "@/components/NewDmButton";
 import { HashIcon, SignOutIcon } from "@/components/icons";
-import { BellOff, Search } from "lucide-react";
+import { BellOff, CalendarDays, Pin, PinOff, Search } from "lucide-react";
+import { AssistantStatusControl } from "@/components/AssistantStatusControl";
 import { useRoomMuted } from "@/lib/mutes";
 import { OPEN_SEARCH_EVENT } from "@/components/GlobalSearch";
 import type { MyRoom, Profile } from "@/lib/types";
@@ -48,8 +49,11 @@ function UnreadBadge({
 }
 
 function RoomRow({ room, active }: { room: MyRoom; active: boolean }) {
+  const { setPinned } = useRooms();
   const online = useIsOnline(room.dm_other_user_id);
   const muted = useRoomMuted(room.room_id);
+  const canPin = room.type === "group" || room.type === "agent_workspace";
+  const pinned = Boolean(room.pinned_at);
   // A muted chat still counts unread, just without drawing attention.
   const unread = room.unread_count > 0 && !muted;
   return (
@@ -88,8 +92,36 @@ function RoomRow({ room, active }: { room: MyRoom; active: boolean }) {
         {room.display_name}
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-1">
+        {canPin && (
+          <button
+            type="button"
+            title={pinned ? "Unpin group" : "Pin group"}
+            aria-label={pinned ? "Unpin group" : "Pin group"}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              void setPinned(room.room_id, !pinned);
+            }}
+            className={`rounded p-0.5 ${active ? "text-white/80 hover:bg-white/15" : "text-white/40 hover:bg-white/10 hover:text-white"}`}
+          >
+            {pinned ? (
+              <Pin className="size-3 fill-current" />
+            ) : (
+              <PinOff className="size-3 opacity-70" />
+            )}
+          </button>
+        )}
         {muted && (
           <BellOff className="size-3 opacity-50" aria-label="Muted" />
+        )}
+        {room.appointment_count != null && (
+          <span
+            className="flex items-center gap-0.5 text-[11px] tabular-nums opacity-70"
+            title={`${room.appointment_count} appointments`}
+          >
+            <CalendarDays className="size-3" aria-hidden />
+            {room.appointment_count}
+          </span>
         )}
         <UnreadBadge count={room.unread_count} active={active} muted={muted} />
       </span>
@@ -238,6 +270,7 @@ export function Sidebar({ profile }: { profile: Profile }) {
             {publicDisplayName(profile)}
           </span>
         </Link>
+        {profile.role === "assistant" && <AssistantStatusControl compact />}
         <form action={signOut}>
           <button
             type="submit"

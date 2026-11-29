@@ -181,6 +181,56 @@ export async function archiveAgent(
   return { success: "Agent archived." };
 }
 
+/**
+ * Admin renames an agent: the agent record and their account name. Their
+ * agent group follows only while it still carries the old name, so a group
+ * name an admin chose separately is kept.
+ */
+export async function renameAgent(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const { profile: actor } = await requireRole(["admin"]);
+  const agentId = String(formData.get("agent_id") ?? "");
+  const name = String(formData.get("display_name") ?? "").trim().replace(/\s+/g, " ");
+  if (!agentId) return { error: "Missing agent." };
+  if (!name) return { error: "Name cannot be empty." };
+  if (name.length > 120) return { error: "That name is too long." };
+
+  const service = createServiceClient();
+  const { data: agent } = await service
+    .from("agents")
+    .select("id, user_id, display_name")
+    .eq("id", agentId)
+    .maybeSingle<{ id: string; user_id: string; display_name: string }>();
+  if (!agent) return { error: "Agent not found." };
+  if (agent.display_name === name) return { success: "Name unchanged." };
+
+  const { error } = await service
+    .from("agents")
+    .update({ display_name: name })
+    .eq("id", agentId);
+  if (error) return { error: error.message };
+
+  await service.from("profiles").update({ full_name: name }).eq("id", agent.user_id);
+  await service.auth.admin.updateUserById(agent.user_id, {
+    user_metadata: { full_name: name },
+  });
+
+  await service.from("audit_logs").insert({
+    actor_id: actor.id,
+    action: "agent.renamed",
+    target_type: "agent",
+    target_id: agentId,
+    metadata: { from: agent.display_name, to: name },
+  });
+
+  revalidatePath("/agents");
+  revalidatePath(`/agents/${agentId}`);
+  revalidatePath("/rooms", "layout");
+  return { success: "Agent renamed." };
+}
+
 export async function swapAssistants(
   _prev: ActionState,
   formData: FormData,
@@ -200,18 +250,22 @@ export async function swapAssistants(
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const groupName = String(formData.get("group_name") ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
   const additions =
     addUserId.length > 0
       ? [
           {
             user_id: addUserId,
             history_from: historyFromPreset(preset),
+            ...(groupName ? { alias: groupName } : {}),
           },
         ]
       : [];
 
   if (removeIds.length === 0 && additions.length === 0) {
-    return { error: "Select at least one assistant to add or remove." };
+    return { error: "Select at least one person to add or remove." };
   }
 
   const { error } = await supabase.rpc("swap_assistants", {

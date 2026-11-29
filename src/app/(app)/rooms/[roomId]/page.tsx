@@ -3,7 +3,7 @@ import { publicDisplayName } from "@/lib/display-name";
 import { requireProfile } from "@/lib/auth";
 import { ChatRoom } from "@/components/ChatRoom";
 import { JoinRoomPrompt } from "@/components/JoinRoomPrompt";
-import { fetchRecentMessages } from "@/lib/supabase/realtime";
+import { fetchRecentMessages, fetchRoomAliases } from "@/lib/supabase/realtime";
 import type { RoomMemberRole, RoomMemberView, RoomType } from "@/lib/types";
 
 /** First page of history; older messages load on demand. */
@@ -19,12 +19,13 @@ export default async function RoomPage({
 
   const { data: room } = await supabase
     .from("rooms")
-    .select("id, name, type, avatar_url, background_url, created_by, own_messages_only, appointment_form, report_form")
+    .select("id, name, type, agent_id, avatar_url, background_url, created_by, own_messages_only, appointment_form, report_form")
     .eq("id", roomId)
     .maybeSingle<{
       id: string;
       name: string;
       type: RoomType;
+      agent_id: string | null;
       avatar_url: string | null;
       background_url: string | null;
       created_by: string;
@@ -39,7 +40,9 @@ export default async function RoomPage({
   // to (membership is enforced below, so a non-member agent still 404s).
   // Group rooms stay off-limits to agents.
   if (
-    profile.role === "agent" &&
+    (profile.role === "agent" ||
+      profile.role === "under_agent" ||
+      profile.role === "leader") &&
     room.type !== "agent_workspace" &&
     room.type !== "dm"
   ) {
@@ -106,6 +109,10 @@ export default async function RoomPage({
     roomId,
     INITIAL_MESSAGES,
   );
+  const aliases =
+    room.type === "agent_workspace"
+      ? await fetchRoomAliases(supabase, roomId)
+      : new Map<string, string>();
 
   const memberList: RoomMemberView[] = (memberProfiles ?? []).map((p) => ({
     id: p.id,
@@ -117,11 +124,20 @@ export default async function RoomPage({
     last_delivered_at: deliveredAtById.get(p.id) ?? null,
     avatar_url: (p as { avatar_url: string | null }).avatar_url ?? null,
     public_name: (p as { public_name: string | null }).public_name ?? null,
+    room_alias: aliases.get(p.id) ?? null,
   }));
   const dmOther =
     room.type === "dm"
       ? (memberList.find((m) => m.id !== user.id) ?? null)
       : null;
+  // Agents/under agents may not message dialers (assistants) privately.
+  const dmPair =
+    dmOther !== null
+      ? [profile.role, dmOther.role].slice().sort().join()
+      : "";
+  const dmBlocked =
+    dmPair === "agent,assistant" ||
+    dmPair === "assistant,under_agent";
 
   return (
     <ChatRoom
@@ -132,6 +148,7 @@ export default async function RoomPage({
       roomId={room.id}
       roomName={dmOther ? publicDisplayName(dmOther) : room.name}
       roomType={room.type}
+      agentId={room.agent_id}
       roomAvatarUrl={room.avatar_url}
       roomBackgroundUrl={room.type === "group" ? room.background_url : null}
       roomCreatedBy={room.created_by}
@@ -144,6 +161,7 @@ export default async function RoomPage({
       hasOlder={messages.length === INITIAL_MESSAGES}
       leading="back"
       readOnly={readOnly}
+      dmBlocked={dmBlocked}
       ownMessagesOnly={room.own_messages_only}
       appointmentForm={room.appointment_form}
       reportForm={room.report_form}

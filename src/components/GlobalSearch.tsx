@@ -128,11 +128,9 @@ export function GlobalSearch() {
         // Same pairing rules as starting a DM, so search can never surface
         // someone this person isn't allowed to message.
         const allowed: Profile["role"][] =
-          me?.role === "assistant"
-            ? ["admin", "manager", "assistant", "agent"]
-            : me?.role === "agent"
-              ? ["assistant"]
-              : ["admin", "manager", "assistant"];
+          me?.role === "agent"
+            ? ["admin", "manager"]
+            : ["admin", "manager", "assistant"];
 
         // Either name matches. Quoted so commas or brackets in what was
         // typed can't break PostgREST's or() syntax.

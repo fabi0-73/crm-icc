@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarPlus, ListChecks, Pencil, Plus, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { Input, Label, Select } from "@/components/ui/Field";
+import { Input, Label, Select, Textarea } from "@/components/ui/Field";
 
 /** The client's time zone, as dialers already write it. */
 const ZONES = ["EST", "CST", "MST", "PST", "AKST", "HST"];
 type Agent = { id: string; name: string };
 type EditRow = {
-  agent_name: string;
+  agent_name: string | null;
+  client_first_name: string | null;
+  client_last_name: string | null;
   policy_number: string | null;
   client_name: string;
   phone: string;
@@ -68,6 +70,10 @@ function whenText(date: string, time: string, tz: string): string {
  * With `editMessageId` it corrects a posted appointment instead: the form
  * opens with the stored values, and saving rewrites the stored row and the
  * chat message together (update_appointment, 0027).
+ *
+ * With `agentGroup` it is the agent group's form (0034): the group is the
+ * agent, so there is no agent field, and the client's first and last name
+ * are asked for separately.
  */
 export function AppointmentForm({
   roomId,
@@ -76,6 +82,7 @@ export function AppointmentForm({
   currentUserId,
   dialers,
   editMessageId,
+  agentGroup = false,
   onClose,
 }: {
   roomId: string;
@@ -88,12 +95,16 @@ export function AppointmentForm({
   dialers?: Agent[];
   /** The chat message of the appointment being corrected. */
   editMessageId?: string;
+  /** An agent group's appointment: no agent field, first + last name. */
+  agentGroup?: boolean;
   onClose: () => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [agent, setAgent] = useState("");
   const [policy, setPolicy] = useState("");
   const [client, setClient] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
   const [phone, setPhone] = useState("");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
@@ -101,19 +112,22 @@ export function AppointmentForm({
   const [busy, setBusy] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [comment, setComment] = useState("");
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [managing, setManaging] = useState(false);
   const [newAgent, setNewAgent] = useState("");
   const [listBusy, setListBusy] = useState(false);
   const editing = Boolean(editMessageId);
   /** Posting for someone else / another day is offered (new posts only). */
-  const forOthers = Boolean(dialers && currentUserId) && !editing;
+  const forOthers = Boolean(dialers && currentUserId) && !editing && !agentGroup;
   const [dialerId, setDialerId] = useState(currentUserId ?? "");
   /** Empty = today's shift. */
   const [bookedOn, setBookedOn] = useState("");
   /** Editing: who booked it (the dialer never changes), once loaded. */
   const [bookedBy, setBookedBy] = useState<string | null>(null);
   const [loadingEdit, setLoadingEdit] = useState(editing);
+  /** Agent-group only: also post to ICC Appointments Group. */
+  const [publishTarget, setPublishTarget] = useState<"agent_icc" | "agent_only">("agent_icc");
 
   const loadAgents = useCallback(async () => {
     const { data, error: rpcError } = await supabase.rpc("appointment_agent_names");
@@ -125,8 +139,8 @@ export function AppointmentForm({
   }, [supabase]);
 
   useEffect(() => {
-    void loadAgents();
-  }, [loadAgents]);
+    if (!agentGroup) void loadAgents();
+  }, [loadAgents, agentGroup]);
 
   useEffect(() => {
     if (!editMessageId) return;
@@ -142,9 +156,15 @@ export function AppointmentForm({
         setError("Could not load this appointment.");
         return;
       }
-      setAgent(a.agent_name);
+      setAgent(a.agent_name ?? "");
       setPolicy(a.policy_number ?? "");
-      setClient(a.client_name);
+      setClient(
+        a.client_name
+        || [a.client_first_name, a.client_last_name].filter(Boolean).join(" ")
+        || "",
+      );
+      setFirstName(a.client_first_name ?? a.client_name);
+      setLastName(a.client_last_name ?? "");
       setPhone(a.phone);
       setDate(a.appt_date);
       setTime(a.appt_time.slice(0, 5));
@@ -214,7 +234,27 @@ export function AppointmentForm({
   const confirm = async () => {
     setBusy(true);
     setError(null);
-    const { error: rpcError } = editMessageId
+    const groupFields = {
+      p_client: client,
+      p_policy: policy,
+      p_phone: phone,
+      p_date: date,
+      p_time: time,
+      p_tz: tz,
+    };
+    const { error: rpcError } = agentGroup
+      ? editMessageId
+        ? await supabase.rpc("update_group_appointment", {
+            p_message: editMessageId,
+            ...groupFields,
+          })
+        : await supabase.rpc("create_group_appointment", {
+            p_room: roomId,
+            ...groupFields,
+            p_comment: comment.trim() || null,
+            p_to_icc: publishTarget === "agent_icc",
+          })
+      : editMessageId
       ? await supabase.rpc("update_appointment", {
           p_message: editMessageId,
           p_agent: agent,
@@ -351,11 +391,14 @@ export function AppointmentForm({
                 [
                   ["Dialer", shownDialer],
                   ...(forOthers ? ([["Booked", bookedText]] as const) : []),
-                  ["Agent", agent.trim()],
+                  ...(agentGroup ? [] : ([["Agent", agent.trim()]] as const)),
                   ["Policy #", policy.trim() || "—"],
                   ["Client", client.trim()],
                   ["Phone", phone.trim()],
                   ["When", whenText(date, time, tz)],
+                  ...(agentGroup && !editing && comment.trim()
+                    ? ([["Comment", comment.trim()]] as const)
+                    : []),
                 ] as const
               ).map(([k, v]) => (
                 <div key={k} className="flex gap-3 px-3.5 py-2.5">
@@ -364,6 +407,33 @@ export function AppointmentForm({
                 </div>
               ))}
             </dl>
+            {agentGroup && !editing && (
+              <fieldset className="mt-3 space-y-2">
+                <legend className="mb-1 text-[13px] font-medium text-ink">
+                  Publish to
+                </legend>
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line px-3 py-2.5 text-[13px] text-ink hover:bg-mist/60">
+                  <input
+                    type="radio"
+                    name="publish-target"
+                    className="mt-0.5"
+                    checked={publishTarget === "agent_icc"}
+                    onChange={() => setPublishTarget("agent_icc")}
+                  />
+                  <span>Publish to agent and ICC Group</span>
+                </label>
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line px-3 py-2.5 text-[13px] text-ink hover:bg-mist/60">
+                  <input
+                    type="radio"
+                    name="publish-target"
+                    className="mt-0.5"
+                    checked={publishTarget === "agent_only"}
+                    onChange={() => setPublishTarget("agent_only")}
+                  />
+                  <span>Publish only to agent</span>
+                </label>
+              </fieldset>
+            )}
           </div>
         ) : (
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
@@ -389,6 +459,21 @@ export function AppointmentForm({
               <Input id="appt-dialer" value={shownDialer} readOnly disabled />
             )}
           </div>
+          {agentGroup ? (
+            <div>
+              <Label htmlFor="appt-client-group">Client name</Label>
+              <Input
+                id="appt-client-group"
+                autoFocus
+                value={client}
+                onChange={(e) => setClient(e.target.value)}
+                required
+                maxLength={200}
+                disabled={loadingEdit}
+              />
+            </div>
+          ) : (
+          <>
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <Label htmlFor="appt-agent" className="!mb-0">
@@ -430,6 +515,8 @@ export function AppointmentForm({
             <Label htmlFor="appt-client">Client name</Label>
             <Input id="appt-client" value={client} onChange={(e) => setClient(e.target.value)} required maxLength={200} />
           </div>
+          </>
+          )}
           <div>
             <Label htmlFor="appt-phone">Phone number</Label>
             <Input
@@ -483,6 +570,21 @@ export function AppointmentForm({
               </Select>
             </div>
           </div>
+          {agentGroup && !editing && (
+            <div className="sm:col-span-2">
+              <Label htmlFor="appt-comment">
+                Comment <span className="font-normal text-muted">(optional)</span>
+              </Label>
+              <Textarea
+                id="appt-comment"
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                rows={3}
+                maxLength={2000}
+                placeholder="Add a note about this appointment"
+              />
+            </div>
+          )}
         </div>
         )}
 

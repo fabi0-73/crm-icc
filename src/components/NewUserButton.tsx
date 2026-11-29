@@ -106,6 +106,9 @@ export function NewUserButton({ actorRole = "admin" }: { actorRole?: Role }) {
                   <option value="admin">Admin</option>
                   <option value="manager">Manager</option>
                   <option value="assistant">Assistant</option>
+                  <option value="under_agent">Under agent</option>
+                  <option value="leader">Leader</option>
+                  <option value="owner">Owner</option>
                 </Select>
                 <p className="mt-1 text-xs text-muted">
                   Agent accounts are created from the Agents page.

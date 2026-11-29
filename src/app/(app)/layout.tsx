@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { SidebarShell } from "@/components/sidebar/SidebarShell";
 import { CallProvider } from "@/components/call/CallProvider";
 import { PresenceProvider } from "@/components/presence/PresenceProvider";
+import { AssistantStatusProvider } from "@/components/presence/AssistantStatusProvider";
 import { DialerIdleReporter } from "@/components/presence/DialerIdleReporter";
 import { ProfileAvatarsProvider } from "@/components/presence/ProfileAvatarsProvider";
 import { KeyboardInsets } from "@/components/mobile/KeyboardInsets";
@@ -49,7 +50,8 @@ export default async function AppLayout({
         userName={publicDisplayName(profile)}
         userRole={profile.role}
       >
-        <PresenceProvider userId={profile.id}>
+        <PresenceProvider userId={profile.id} role={profile.role}>
+          <AssistantStatusProvider userId={profile.id} role={profile.role}>
           <KeyboardInsets />
           <PushRegistrar />
           <NotificationPrompt />
@@ -61,6 +63,7 @@ export default async function AppLayout({
           >
             {children}
           </SidebarShell>
+          </AssistantStatusProvider>
         </PresenceProvider>
       </CallProvider>
     </ProfileAvatarsProvider>

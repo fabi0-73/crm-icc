@@ -52,9 +52,9 @@ export async function createGroup(formData: FormData): Promise<RoomActionResult>
 
 /**
  * Open (or create) the caller's DM with another person. Agents are allowed
- * through here too — they may DM assistants (agent↔assistant private chats).
- * The exact pairing rules (staff↔staff, agent↔assistant) are enforced in the
- * get_or_create_dm RPC, so this only needs to admit an active account.
+ * through here too — they may DM assistants, admins and managers. The exact
+ * pairing rules are enforced in the get_or_create_dm RPC, so this only needs
+ * to admit an active account.
  */
 export async function openDm(otherUserId: string): Promise<RoomActionResult> {
   try {
@@ -63,6 +63,8 @@ export async function openDm(otherUserId: string): Promise<RoomActionResult> {
       "manager",
       "assistant",
       "agent",
+      "under_agent",
+      "owner",
     ]);
     const { data: roomId, error } = await supabase.rpc("get_or_create_dm", {
       p_other_user: otherUserId,

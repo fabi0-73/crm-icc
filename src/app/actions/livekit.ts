@@ -106,9 +106,38 @@ export async function createCallToken(
       return { error: "That call doesn't belong to this conversation." };
     }
 
+    const { data: room } = await supabase
+      .from("rooms")
+      .select("type")
+      .eq("id", roomId)
+      .maybeSingle<{ type: string }>();
+    // Agents and assistants may not call each other privately (0034).
+    if (room?.type === "dm") {
+      const { data: roles } = await supabase
+        .from("room_members")
+        .select("profiles!inner(role)")
+        .eq("room_id", roomId);
+      const pair = ((roles ?? []) as unknown as { profiles: { role: string } }[])
+        .map((r) => r.profiles.role)
+        .sort()
+        .join();
+      if (pair === "agent,assistant") {
+        return { error: "Agents and assistants can't call each other privately." };
+      }
+    }
+    const { data: alias } =
+      room?.type === "agent_workspace"
+        ? await supabase
+            .from("room_member_aliases")
+            .select("alias")
+            .eq("room_id", roomId)
+            .eq("user_id", user.id)
+            .maybeSingle<{ alias: string }>()
+        : { data: null };
+
     const at = new AccessToken(apiKey, apiSecret, {
       identity: user.id,
-      name: publicDisplayName(profile),
+      name: publicDisplayName({ ...profile, room_alias: alias?.alias }),
       // Read by the other participants to decide who may watch a screen
       // (see applyScreenPrivacy). Set here, never by the browser: the token
       // does not grant canUpdateOwnMetadata, so nobody can promote themselves.

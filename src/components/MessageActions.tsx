@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   CornerUpLeft,
+  Eye,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -29,6 +30,7 @@ export function MessageActions({
   onEdit,
   onDelete,
   onTogglePin,
+  onSeenBy,
 }: {
   /** Which side of the bubble the button sits on. */
   align: "left" | "right";
@@ -45,6 +47,8 @@ export function MessageActions({
   onEdit: () => void;
   onDelete: () => void;
   onTogglePin: () => void;
+  /** Offer "Seen by" (who has read up to this message). */
+  onSeenBy?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -72,7 +76,7 @@ export function MessageActions({
     };
   }, [open]);
 
-  if (!canReply && !canEdit && !canDelete && !canPin && !canReact) return null;
+  if (!canReply && !canEdit && !canDelete && !canPin && !canReact && !onSeenBy) return null;
 
   const close = () => {
     setOpen(false);
@@ -102,7 +106,7 @@ export function MessageActions({
           {canReact && onReact && (
             <div
               className={`grid grid-cols-3 gap-0.5 px-1.5 pb-1 pt-0.5 ${
-                canReply || canEdit || canPin || canDelete ? "mb-1 border-b border-line" : ""
+                canReply || canEdit || canPin || canDelete || onSeenBy ? "mb-1 border-b border-line" : ""
               }`}
               aria-label="React"
             >
@@ -135,6 +139,20 @@ export function MessageActions({
             >
               <CornerUpLeft className="size-[16px] text-muted" />
               Reply
+            </button>
+          )}
+          {onSeenBy && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                close();
+                onSeenBy();
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-ink hover:bg-mist"
+            >
+              <Eye className="size-[16px] text-muted" />
+              Seen by
             </button>
           )}
           {canEdit && (

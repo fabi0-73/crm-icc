@@ -5,6 +5,7 @@ import { Avatar } from "@/components/Avatar";
 import { useCall } from "@/components/call/CallProvider";
 import { CallGrid } from "@/components/call/CallGrid";
 import { CallParticipants } from "@/components/call/CallParticipants";
+import { ScreenshareRoster } from "@/components/call/ScreenshareRoster";
 import { useDuration } from "@/components/call/useDuration";
 import { SharingPanel } from "@/components/call/SharingPanel";
 import { ScreenshareIdleNotices } from "@/components/presence/ScreenshareIdleNotices";
@@ -18,13 +19,14 @@ import {
   NoiseIcon,
   ScreenShareIcon,
 } from "@/components/icons";
-import { Maximize, Minimize, Users } from "lucide-react";
+import { ClipboardCheck, Maximize, Minimize, Users } from "lucide-react";
 
 /** Theater mode: how long the pointer may rest before the bars fade. */
 const IDLE_MS = 2500;
 
 export function FullScreenCall() {
   const [showPeople, setShowPeople] = useState(false);
+  const [showRoster, setShowRoster] = useState(false);
   const {
     call,
     phase,
@@ -49,7 +51,9 @@ export function FullScreenCall() {
     toggleRecording,
     recorders,
     setView,
+    userRole,
   } = useCall();
+  const supervisor = userRole === "admin" || userRole === "manager";
   const isGroup = Boolean(call?.group);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
@@ -82,7 +86,7 @@ export function FullScreenCall() {
       if (idleTimer.current) clearTimeout(idleTimer.current);
     };
   }, [theater, wake]);
-  const chrome = !theater || !idle || showPeople;
+  const chrome = !theater || !idle || showPeople || showRoster;
   const barEvents = theater
     ? {
         onPointerEnter: () => {
@@ -177,6 +181,9 @@ export function FullScreenCall() {
     >
       {showPeople && call.group && (
         <CallParticipants onClose={() => setShowPeople(false)} />
+      )}
+      {showRoster && call.group && supervisor && (
+        <ScreenshareRoster onClose={() => setShowRoster(false)} />
       )}
       <ScreenshareIdleNotices />
       {/* The page draws under the notch (viewport-fit=cover), so the
@@ -329,11 +336,26 @@ export function FullScreenCall() {
         )}
         {phase === "in-call" && call.group && (
           <CallControlButton
-            onClick={() => setShowPeople((v) => !v)}
+            onClick={() => {
+              setShowRoster(false);
+              setShowPeople((v) => !v);
+            }}
             active={showPeople}
             label="Participants"
           >
             <Users className="size-[22px]" />
+          </CallControlButton>
+        )}
+        {phase === "in-call" && call.group && supervisor && (
+          <CallControlButton
+            onClick={() => {
+              setShowPeople(false);
+              setShowRoster((v) => !v);
+            }}
+            active={showRoster}
+            label="Who's in"
+          >
+            <ClipboardCheck className="size-[22px]" />
           </CallControlButton>
         )}
         {phase === "in-call" && (canShareScreen || sharing) && (

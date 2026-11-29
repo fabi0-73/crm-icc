@@ -20,22 +20,24 @@ import { Avatar } from "@/components/Avatar";
 import { publicDisplayName } from "@/lib/display-name";
 import { MuteToggle, PersonMuteButton } from "@/components/MuteToggle";
 import { PresenceDot } from "@/components/PresenceDot";
+import { AssistantStatusBadge } from "@/components/AssistantStatusControl";
 import { useIsOnline } from "@/components/presence/PresenceProvider";
 import { Button } from "@/components/ui/Button";
 import { Input, Label } from "@/components/ui/Field";
 import { createClient } from "@/lib/supabase/client";
+import { openDm } from "@/app/actions/rooms";
 import { uploadGroupAvatar, uploadGroupBackground } from "@/lib/avatars";
 import {
   addRoomMember,
   deleteRoom,
   leaveRoom,
-  openDm,
   removeRoomMember,
   renameRoom,
   setRoomAvatar,
   setRoomBackground,
   setRoomMemberRole,
 } from "@/app/actions/rooms";
+import { DeleteAgentChatHistoryButton } from "@/components/DeleteAgentChatHistoryButton";
 import type { Profile, RoomMemberRole, RoomMemberView, RoomType } from "@/lib/types";
 
 type Candidate = Pick<Profile, "id" | "full_name" | "public_name" | "role">;
@@ -44,6 +46,7 @@ export function GroupDetails({
   roomId,
   roomName,
   roomType,
+  agentId = null,
   roomAvatarUrl,
   roomBackgroundUrl = null,
   roomCreatedBy,
@@ -52,11 +55,13 @@ export function GroupDetails({
   currentUserRole,
   myRoomRole,
   onRosterChanged,
+  onChatHistoryCleared,
   tabs,
 }: {
   roomId: string;
   roomName: string;
   roomType: RoomType;
+  agentId?: string | null;
   roomAvatarUrl: string | null;
   roomBackgroundUrl?: string | null;
   roomCreatedBy?: string | null;
@@ -65,6 +70,7 @@ export function GroupDetails({
   currentUserRole: Profile["role"];
   myRoomRole: RoomMemberRole;
   onRosterChanged: () => Promise<void>;
+  onChatHistoryCleared?: () => void;
   /** Optional switcher rendered under the header (Members / Media). */
   tabs?: React.ReactNode;
 }) {
@@ -88,9 +94,30 @@ export function GroupDetails({
   const canDelete =
     isGroup &&
     (currentUserRole === "admin" || roomCreatedBy === currentUserId);
+  // Group and agent group names: the Admin role only (rename_room, 0034).
+  const canRename = currentUserRole === "admin";
+  const showSettings = canManage || (roomType === "agent_workspace" && canRename);
+  // Each agent group's name for its assistants: admins only (0034).
+  const canSetAlias = roomType === "agent_workspace" && currentUserRole === "admin";
 
   const addModal = useModal();
   const settingsModal = useModal();
+  const [aliasFor, setAliasFor] = useState<RoomMemberView | null>(null);
+  const [msgBusy, setMsgBusy] = useState<string | null>(null);
+
+  async function messageMember(m: RoomMemberView) {
+    if (msgBusy) return;
+    setMsgBusy(m.id);
+    setError(null);
+    const res = await openDm(m.id);
+    setMsgBusy(null);
+    if (res.error || !res.roomId) {
+      setError(res.error ?? "Could not open the chat.");
+      return;
+    }
+    router.push(`/rooms/${res.roomId}`);
+  }
+
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -153,18 +180,6 @@ export function GroupDetails({
       setBusy(null);
     }
   }
-  // An agent's only entry point to start a private DM with an assistant
-  // they share a workspace with (agents have no sidebar / DM list). Surface
-  // the error instead of failing silently if the DM can't be opened.
-  async function onMessage(userId: string) {
-    const res = await openDm(userId);
-    if (res.roomId) {
-      router.push(`/rooms/${res.roomId}`);
-    } else if (res.error) {
-      setError(res.error);
-    }
-  }
-
   const admins = members.filter((m) => m.room_role === "admin").length;
 
   return (
@@ -193,7 +208,7 @@ export function GroupDetails({
               {isGroup ? "Group chat" : "Agent workspace"}
             </p>
           </div>
-          {canManage && (
+          {showSettings && (
             <button
               type="button"
               onClick={settingsModal.openModal}
@@ -237,14 +252,18 @@ export function GroupDetails({
               self={m.id === currentUserId}
               canManage={canManage}
               onlyAdmin={m.room_role === "admin" && admins === 1}
+              showWorkStatus={appManager && m.role === "assistant"}
               busy={busy}
               onRemove={() => onRemove(m.id)}
               onSetRole={(role) => onSetRole(m.id, role)}
+              onSetAlias={
+                canSetAlias && (m.role === "assistant" || m.role === "manager") ? () => setAliasFor(m) : undefined
+              }
               onMessage={
-                currentUserRole === "agent" &&
-                m.role === "assistant" &&
-                m.id !== currentUserId
-                  ? () => void onMessage(m.id)
+                m.id !== currentUserId &&
+                ((currentUserRole === "under_agent" && m.role === "agent") ||
+                  (currentUserRole === "agent" && m.role === "under_agent"))
+                  ? () => void messageMember(m)
                   : undefined
               }
             />
@@ -318,6 +337,18 @@ export function GroupDetails({
             )}
           </div>
         )}
+
+        {roomType === "agent_workspace" &&
+          currentUserRole === "admin" &&
+          agentId && (
+            <div className="border-t border-line p-3">
+              <DeleteAgentChatHistoryButton
+                agentId={agentId}
+                agentName={roomName}
+                onCleared={onChatHistoryCleared}
+              />
+            </div>
+          )}
       </div>
 
       {canAdd && addModal.open && (
@@ -329,14 +360,25 @@ export function GroupDetails({
         />
       )}
 
-      {canManage && settingsModal.open && (
+      {showSettings && settingsModal.open && (
         <GroupSettingsModal
           roomId={roomId}
           initialName={roomName}
           initialAvatar={roomAvatarUrl}
           initialBackground={roomBackgroundUrl}
           canSetBackground={canSetBackground}
+          canRename={canRename}
+          nameOnly={!isGroup}
           onClose={settingsModal.closeModal}
+        />
+      )}
+
+      {aliasFor && (
+        <AliasModal
+          roomId={roomId}
+          member={aliasFor}
+          onClose={() => setAliasFor(null)}
+          onSaved={onRosterChanged}
         />
       )}
     </>
@@ -351,7 +393,9 @@ function MemberItem({
   busy,
   onRemove,
   onSetRole,
+  onSetAlias,
   onMessage,
+  showWorkStatus,
 }: {
   member: RoomMemberView;
   self: boolean;
@@ -360,7 +404,11 @@ function MemberItem({
   busy: string | null;
   onRemove: () => void;
   onSetRole: (role: RoomMemberRole) => void;
+  /** Admins in an agent group: this assistant's name in the group. */
+  onSetAlias?: () => void;
+  /** Under agent: open a private chat with the group's agent. */
   onMessage?: () => void;
+  showWorkStatus?: boolean;
 }) {
   const online = useIsOnline(member.id);
   const shownName = publicDisplayName(member);
@@ -387,21 +435,41 @@ function MemberItem({
             </span>
           )}
         </p>
-        <p className="text-xs capitalize text-muted">
-          {member.role}
+        <p className="text-xs text-muted">
+          <span className="capitalize">{member.role}</span>
           {member.is_active === false && " · deactivated"}
+          {showWorkStatus && (
+            <>
+              {" · "}
+              <AssistantStatusBadge userId={member.id} />
+            </>
+          )}
+          {onSetAlias && member.room_alias && (
+            <> · {publicDisplayName({ ...member, room_alias: null })}</>
+          )}
         </p>
       </div>
 
       {!self && <PersonMuteButton userId={member.id} name={shownName} />}
 
-      {onMessage && !self && (
+      {onMessage && (
         <button
           type="button"
           onClick={onMessage}
           className="shrink-0 rounded-md border border-line px-2.5 py-1 text-[12px] font-medium text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-900/30"
         >
           Message
+        </button>
+      )}
+
+      {onSetAlias && (
+        <button
+          type="button"
+          onClick={onSetAlias}
+          className="shrink-0 rounded-md border border-line px-2.5 py-1 text-[12px] font-medium text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-900/30"
+          title="The name this assistant goes by in this group"
+        >
+          Set name
         </button>
       )}
 
@@ -541,6 +609,8 @@ function GroupSettingsModal({
   initialAvatar,
   initialBackground = null,
   canSetBackground = false,
+  canRename = false,
+  nameOnly = false,
   onClose,
 }: {
   roomId: string;
@@ -548,6 +618,10 @@ function GroupSettingsModal({
   initialAvatar: string | null;
   initialBackground?: string | null;
   canSetBackground?: boolean;
+  /** Only the Admin role renames groups (0034). */
+  canRename?: boolean;
+  /** Agent groups: the name is the only setting. */
+  nameOnly?: boolean;
   onClose: () => void;
 }) {
   const [name, setName] = useState(initialName);
@@ -602,7 +676,7 @@ function GroupSettingsModal({
       return;
     }
 
-    if (trimmed !== initialName) {
+    if (canRename && trimmed !== initialName) {
       const f = new FormData();
       f.set("room_id", roomId);
       f.set("name", trimmed);
@@ -648,6 +722,7 @@ function GroupSettingsModal({
             {error}
           </p>
         )}
+        {!nameOnly && (
         <div className="flex items-center gap-3">
           <Avatar name={name || "Group"} size="lg" src={avatarUrl} />
           <div className="min-w-0">
@@ -677,6 +752,7 @@ function GroupSettingsModal({
             onChange={onPick}
           />
         </div>
+        )}
         <div>
           <Label htmlFor="settings-name">Name</Label>
           <Input
@@ -684,7 +760,11 @@ function GroupSettingsModal({
             value={name}
             onChange={(e) => setName(e.target.value)}
             autoComplete="off"
+            disabled={!canRename}
           />
+          {!canRename && (
+            <p className="mt-1 text-[12px] text-muted">Only admins can rename a group.</p>
+          )}
         </div>
         {canSetBackground && (
           <div>
@@ -748,6 +828,90 @@ function GroupSettingsModal({
         >
           {pending ? "Saving…" : "Save changes"}
         </Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Admin: the name an assistant goes by in this agent group only. */
+function AliasModal({
+  roomId,
+  member,
+  onClose,
+  onSaved,
+}: {
+  roomId: string;
+  member: RoomMemberView;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const defaultName = publicDisplayName({ ...member, room_alias: null });
+  const [alias, setAlias] = useState(member.room_alias ?? "");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(value: string) {
+    setPending(true);
+    setError(null);
+    const { error: rpcError } = await createClient().rpc("set_room_member_alias", {
+      p_room: roomId,
+      p_user: member.id,
+      p_alias: value.trim(),
+    });
+    if (rpcError) {
+      setError(rpcError.message || "Could not save the name.");
+      setPending(false);
+      return;
+    }
+    await onSaved();
+    onClose();
+  }
+
+  return (
+    <Modal title="Name in this group" open onClose={onClose}>
+      <div className="space-y-4">
+        {error && (
+          <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
+            {error}
+          </p>
+        )}
+        <div>
+          <Label htmlFor="alias-name">Display name</Label>
+          <Input
+            id="alias-name"
+            value={alias}
+            onChange={(e) => setAlias(e.target.value)}
+            placeholder={defaultName}
+            maxLength={80}
+            autoComplete="off"
+            autoFocus
+          />
+          <p className="mt-1 text-[12px] text-muted">
+            Shown for {defaultName} everywhere in this agent group. Leave empty to
+            use their own name.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {member.room_alias && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void save("")}
+              disabled={pending}
+              className="flex-1"
+            >
+              Use own name
+            </Button>
+          )}
+          <Button
+            type="button"
+            onClick={() => void save(alias)}
+            disabled={pending}
+            className="flex-1"
+          >
+            {pending ? "Saving…" : "Save"}
+          </Button>
+        </div>
       </div>
     </Modal>
   );

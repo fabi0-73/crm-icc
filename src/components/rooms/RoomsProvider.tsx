@@ -31,9 +31,21 @@ import { notify } from "@/lib/notify";
 import { setTabBadge } from "@/lib/tab-badge";
 import type { MyRoom } from "@/lib/types";
 
+function sortRooms(list: MyRoom[]): MyRoom[] {
+  return [...list].sort((a, b) => {
+    const ap = a.pinned_at ? 1 : 0;
+    const bp = b.pinned_at ? 1 : 0;
+    if (ap !== bp) return bp - ap;
+    const at = a.last_message_at ? Date.parse(a.last_message_at) : 0;
+    const bt = b.last_message_at ? Date.parse(b.last_message_at) : 0;
+    return bt - at;
+  });
+}
+
 type RoomsContextValue = {
   rooms: MyRoom[];
   refetch: () => Promise<void>;
+  setPinned: (roomId: string, pinned: boolean) => Promise<void>;
 };
 
 const RoomsContext = createContext<RoomsContextValue | null>(null);
@@ -89,8 +101,10 @@ export function RoomsProvider({
     // The room being read is read by definition: mark_room_read may not
     // have landed yet, and showing a badge on the open room is wrong.
     setRooms(
-      (data as MyRoom[]).map((r) =>
-        r.room_id === activeRef.current ? { ...r, unread_count: 0 } : r,
+      sortRooms(
+        (data as MyRoom[]).map((r) =>
+          r.room_id === activeRef.current ? { ...r, unread_count: 0 } : r,
+        ),
       ),
     );
   }, [supabase]);
@@ -229,6 +243,12 @@ export function RoomsProvider({
           if (room.room_id !== activeRef.current) {
             room.unread_count += 1;
           }
+          if (
+            room.appointment_count != null &&
+            (msg.metadata as { event?: string } | null)?.event === "appointment"
+          ) {
+            room.appointment_count += 1;
+          }
           room.last_message_at = msg.created_at;
           room.last_message_body = msg.body.slice(0, 140);
           room.last_message_kind = msg.kind;
@@ -237,7 +257,7 @@ export function RoomsProvider({
           room.last_message_sender = null;
           next.splice(idx, 1);
           next.unshift(room);
-          return next;
+          return sortRooms(next);
         });
       });
     })();
@@ -323,7 +343,33 @@ export function RoomsProvider({
     setTabBadge(rooms.reduce((n, r) => n + r.unread_count, 0));
   }, [rooms]);
 
-  const value = useMemo(() => ({ rooms, refetch }), [rooms, refetch]);
+  const setPinned = useCallback(
+    async (roomId: string, pinned: boolean) => {
+      const { error } = await supabase.rpc("set_room_pinned", {
+        p_room: roomId,
+        p_pinned: pinned,
+      });
+      if (error) {
+        console.warn("set_room_pinned", error.message);
+        return;
+      }
+      setRooms((prev) =>
+        sortRooms(
+          prev.map((r) =>
+            r.room_id === roomId
+              ? { ...r, pinned_at: pinned ? new Date().toISOString() : null }
+              : r,
+          ),
+        ),
+      );
+    },
+    [supabase],
+  );
+
+  const value = useMemo(
+    () => ({ rooms, refetch, setPinned }),
+    [rooms, refetch, setPinned],
+  );
 
   return <RoomsContext.Provider value={value}>{children}</RoomsContext.Provider>;
 }

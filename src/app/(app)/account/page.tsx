@@ -8,6 +8,7 @@ import { DisplayNameForm } from "@/components/DisplayNameForm";
 import { NotificationSettings } from "@/components/NotificationSettings";
 import { ProfilePictureForm } from "@/components/account/ProfilePictureForm";
 import { PublicNameForm } from "@/components/account/PublicNameForm";
+import { AssistantStatusControl } from "@/components/AssistantStatusControl";
 import { publicDisplayName } from "@/lib/display-name";
 
 /** Every role reaches this page — it is the only sign-out and
@@ -55,6 +56,20 @@ export default async function AccountPage() {
             initialUrl={profile.avatar_url ?? null}
           />
         </div>
+
+
+        {profile.role === "assistant" && (
+          <div className="rounded-2xl border border-line bg-paper p-4 shadow-xs">
+            <h2 className="mb-1 text-[15px] font-semibold text-ink">
+              Your status
+            </h2>
+            <p className="mb-3 text-[13px] text-muted">
+              Working, Break, or Off Work. Managers and admins can see this,
+              including the minutes you spend Working and on Break.
+            </p>
+            <AssistantStatusControl />
+          </div>
+        )}
 
         <div className="rounded-2xl border border-line bg-paper p-4 shadow-xs">
           <h2 className="mb-1 text-[15px] font-semibold text-ink">

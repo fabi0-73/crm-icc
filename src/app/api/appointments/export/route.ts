@@ -29,6 +29,7 @@ type Row = {
   appt_tz: string | null;
   from_day: string;
   to_day: string;
+  status: string | null;
 };
 
 /** "2026-10-02" as a date cell, kept on that calendar day. */
@@ -95,6 +96,7 @@ export async function GET(request: Request) {
     { header: "Phone number", width: 17 },
     { header: "Data e takimit", width: 14 },
     { header: "Ora e takimit", width: 14 },
+    { header: "Status", width: 14 },
   ];
   const cells: Cell[][] = rows.map((r) => [
     day(r.shift_day),
@@ -105,6 +107,7 @@ export async function GET(request: Request) {
     r.phone,
     day(r.appt_date),
     clock(r.appt_time, r.appt_tz),
+    r.status ?? "",
   ]);
 
   const first = rows[0];

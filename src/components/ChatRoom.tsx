@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
   Bold,
+  CalendarDays,
   CalendarPlus,
   ChevronDown,
   ChevronLeft,
@@ -44,6 +45,7 @@ import {
 import { CallButton } from "@/components/call/CallButton";
 import { JoinCallButton } from "@/components/call/JoinCallButton";
 import { useCall } from "@/components/call/CallProvider";
+import { useRooms } from "@/components/rooms/RoomsProvider";
 import { VoiceRecorder } from "@/components/chat/VoiceRecorder";
 import {
   VoiceMessageBubble,
@@ -61,6 +63,7 @@ import {
   type StagedItem,
 } from "@/components/StagedAttachments";
 import { PresenceDot } from "@/components/PresenceDot";
+import { AssistantStatusBadge } from "@/components/AssistantStatusControl";
 import { useIsOnline } from "@/components/presence/PresenceProvider";
 import {
   Sheet,
@@ -76,6 +79,7 @@ import { AppointmentForm } from "@/components/AppointmentForm";
 import { ReportForm } from "@/components/ReportForm";
 import { ReportTotals } from "@/components/ReportTotals";
 import { MessageReactions } from "@/components/MessageReactions";
+import { SeenByDialog } from "@/components/SeenByDialog";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import {
   messageAttachments,
@@ -175,6 +179,7 @@ export function ChatRoom({
   roomId,
   roomName,
   roomType = "group",
+  agentId = null,
   roomAvatarUrl = null,
   roomBackgroundUrl = null,
   roomCreatedBy = null,
@@ -187,6 +192,7 @@ export function ChatRoom({
   hasOlder = false,
   leading = "back",
   readOnly = false,
+  dmBlocked = false,
   ownMessagesOnly = false,
   appointmentForm = false,
   reportForm = false,
@@ -194,6 +200,8 @@ export function ChatRoom({
   roomId: string;
   roomName: string;
   roomType?: RoomType;
+  /** Set for agent workspaces so an admin can clear that agent's history. */
+  agentId?: string | null;
   roomAvatarUrl?: string | null;
   /** Group wallpaper behind the message stream; null for DMs. */
   roomBackgroundUrl?: string | null;
@@ -214,6 +222,8 @@ export function ChatRoom({
    * composer, no reply/edit affordances, no marking the room read.
    */
   readOnly?: boolean;
+  /** A DM between an agent and an assistant: no posting or calling (0034). */
+  dmBlocked?: boolean;
   /**
    * A drop box (rooms.own_messages_only): everyone posts, but a member reads
    * only what they sent — admins read all of it. The database enforces this;
@@ -228,6 +238,7 @@ export function ChatRoom({
 }) {
   const supabase = useMemo(() => createClient(), []);
   const { phase: callPhase } = useCall();
+  const { rooms } = useRooms();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [messages, setMessages] = useState<Message[]>(initialMessages);
@@ -416,6 +427,7 @@ export function ChatRoom({
   const [apptOpen, setApptOpen] = useState(false);
   /** A form post being corrected through its form (0027). */
   const [formEdit, setFormEdit] = useState<{ kind: FormEvent; id: string } | null>(null);
+  const [seenFor, setSeenFor] = useState<Message | null>(null);
   /** Admins/managers posting an appointment for a member (0031). */
   const apptDialers = useMemo(
     () =>
@@ -1162,6 +1174,21 @@ export function ChatRoom({
   /** Pinning is an admin/manager privilege; the RPC enforces it too. */
   const canPinMessages =
     currentUserRole === "admin" || currentUserRole === "manager";
+  const appointmentCount =
+    rooms.find((r) => r.room_id === roomId)?.appointment_count ?? null;
+  /** Assistants, managers, and under agents book in their agent groups. */
+  const groupAppointments =
+    roomType === "agent_workspace" &&
+    (currentUserRole === "assistant" ||
+      currentUserRole === "manager" ||
+      currentUserRole === "under_agent");
+  const canOpenAppointments =
+    roomType === "agent_workspace" &&
+    (currentUserRole === "admin" ||
+      currentUserRole === "manager" ||
+      currentUserRole === "assistant" ||
+      currentUserRole === "agent" ||
+      currentUserRole === "under_agent");
 
   async function togglePin(msg: Message) {
     if (actionBusy) return;
@@ -1291,15 +1318,30 @@ export function ChatRoom({
             refreshKey={lastCallEventId}
           />
         )}
-        <CallButton
-          roomId={roomId}
-          roomName={roomName}
-          roomType={roomType}
-          currentUserId={currentUserId}
-          currentUserRole={currentUserRole}
-          // Deactivated accounts can't answer — never offer them.
-          members={members.filter((m) => m.is_active !== false)}
-        />
+        {canOpenAppointments && (
+          <Link
+            href={`/rooms/${roomId}/appointments`}
+            className="flex h-10 shrink-0 items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold text-brand-700 hover:bg-mist active:bg-mist dark:text-brand-300"
+            aria-label="Appointments"
+            title="Appointments"
+          >
+            <CalendarDays className="size-5" />
+            {canPinMessages && appointmentCount != null && (
+              <span className="tabular-nums">{appointmentCount}</span>
+            )}
+          </Link>
+        )}
+        {!dmBlocked && (
+          <CallButton
+            roomId={roomId}
+            roomName={roomName}
+            roomType={roomType}
+            currentUserId={currentUserId}
+            currentUserRole={currentUserRole}
+            // Deactivated accounts can't answer — never offer them.
+            members={members.filter((m) => m.is_active !== false)}
+          />
+        )}
         <button
           type="button"
           onClick={() => setShowMembers(true)}
@@ -1507,6 +1549,7 @@ export function ChatRoom({
                               }}
                               onDelete={() => void removeMessage(msg)}
                               onTogglePin={() => void togglePin(msg)}
+                              onSeenBy={() => setSeenFor(msg)}
                             />
                           )}
                         </div>
@@ -1612,6 +1655,7 @@ export function ChatRoom({
                               }}
                               onDelete={() => void removeMessage(msg)}
                               onTogglePin={() => void togglePin(msg)}
+                              onSeenBy={() => setSeenFor(msg)}
                             />
                           )}
                         </div>
@@ -1651,8 +1695,20 @@ export function ChatRoom({
         )}
       </div>
 
+      {dmBlocked && !readOnly && (
+        <div
+          ref={composerRef}
+          className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
+        >
+          <p className="glass mx-auto w-full max-w-3xl rounded-2xl px-4 py-3 text-center text-[13px] text-muted">
+            Agents and assistants can&apos;t message or call each other privately.
+            Use the agent group instead.
+          </p>
+        </div>
+      )}
+
       {/* ── Composer (hidden for a read-only admin preview) ────── */}
-      {!readOnly && (
+      {!readOnly && !dmBlocked && (
       <div
         ref={composerRef}
         className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
@@ -1718,7 +1774,25 @@ export function ChatRoom({
           </div>
         )}
         <StagedAttachments items={staged} onRemove={removeStaged} />
+        {groupAppointments && apptOpen && (
+          <AppointmentForm
+            roomId={roomId}
+            dialerName={memberMap.get(currentUserId) ?? ""}
+            agentGroup
+            onClose={() => setApptOpen(false)}
+          />
+        )}
         <div className="mx-auto mb-1.5 flex w-fit items-center gap-1.5">
+        {groupAppointments && (
+          <button
+            type="button"
+            onClick={() => setApptOpen(true)}
+            className="glass flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold text-brand-700 transition-transform active:scale-95 dark:text-brand-300"
+          >
+            <CalendarPlus className="size-4" />
+            New appointment
+          </button>
+        )}
         <div className="glass flex w-fit items-center gap-0.5 rounded-full px-1.5 py-1">
           {(
             [
@@ -1872,8 +1946,17 @@ export function ChatRoom({
           roomId={roomId}
           dialerName={memberMap.get(currentUserId) ?? ""}
           canManageAgents={canPinMessages}
+          agentGroup={roomType === "agent_workspace"}
           editMessageId={formEdit.id}
           onClose={() => setFormEdit(null)}
+        />
+      )}
+      {seenFor && (
+        <SeenByDialog
+          message={seenFor}
+          members={members}
+          ownMessagesOnly={ownMessagesOnly}
+          onClose={() => setSeenFor(null)}
         />
       )}
       {formEdit?.kind === "report" && (
@@ -1943,7 +2026,15 @@ export function ChatRoom({
                     key={m.id}
                     className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 hover:bg-mist"
                   >
-                    <MemberRow member={m} self={m.id === currentUserId} />
+                    <MemberRow
+                      member={m}
+                      self={m.id === currentUserId}
+                      showWorkStatus={
+                        (currentUserRole === "admin" ||
+                          currentUserRole === "manager") &&
+                        m.role === "assistant"
+                      }
+                    />
                     {m.id !== currentUserId && (
                       <PersonMuteButton
                         userId={m.id}
@@ -1963,6 +2054,7 @@ export function ChatRoom({
               roomId={roomId}
               roomName={roomName}
               roomType={roomType}
+              agentId={agentId}
               roomAvatarUrl={roomAvatarUrl}
               roomBackgroundUrl={backgroundUrl}
               roomCreatedBy={roomCreatedBy}
@@ -1971,6 +2063,7 @@ export function ChatRoom({
               currentUserRole={currentUserRole}
               myRoomRole={myRole}
               onRosterChanged={refreshMembers}
+              onChatHistoryCleared={() => setMessages([])}
               tabs={<DetailsTabs
                 value={detailsTab}
                 onChange={setDetailsTab}
@@ -2523,9 +2616,11 @@ function DetailsTabs({
 function MemberRow({
   member,
   self,
+  showWorkStatus,
 }: {
   member: Pick<RoomMemberView, "id" | "full_name" | "public_name" | "role">;
   self?: boolean;
+  showWorkStatus?: boolean;
 }) {
   const online = useIsOnline(member.id);
   const name = publicDisplayName(member);
@@ -2543,7 +2638,15 @@ function MemberRow({
           {name}
           {self && <span className="ml-1.5 text-[12px] text-muted">(you)</span>}
         </p>
-        <p className="text-xs capitalize text-muted">{member.role}</p>
+        <p className="text-xs capitalize text-muted">
+          {member.role}
+          {showWorkStatus && (
+            <>
+              {" · "}
+              <AssistantStatusBadge userId={member.id} />
+            </>
+          )}
+        </p>
       </div>
     </>
   );

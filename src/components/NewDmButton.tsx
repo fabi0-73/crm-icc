@@ -79,20 +79,46 @@ export function NewDmButton({
     const supabase = createClient();
     void supabase.auth.getUser().then(async ({ data: { user } }) => {
       if (!user) return;
-      // Who you may DM mirrors the get_or_create_dm rules: staff DM staff; an
-      // assistant may also DM agents, and an agent may ONLY DM assistants
-      // (private agent↔assistant chats). Anything else the RPC would reject.
+      // Who you may DM mirrors get_or_create_dm: staff↔staff; agent↔admin/
+      // manager; under agent↔their assigned agent (not dialers) (0040).
       const { data: me } = await supabase
         .from("profiles")
         .select("role")
         .eq("id", user.id)
         .maybeSingle<{ role: StaffRow["role"] }>();
+      if (me?.role === "under_agent") {
+        const { data: assigns } = await supabase
+          .from("assignments")
+          .select("agent_id")
+          .eq("assistant_id", user.id)
+          .is("removed_at", null);
+        const agentIds = (assigns ?? []).map((a: { agent_id: string }) => a.agent_id);
+        if (agentIds.length === 0) {
+          setStaff([]);
+          return;
+        }
+        const { data: agents } = await supabase
+          .from("agents")
+          .select("user_id")
+          .in("id", agentIds);
+        const userIds = (agents ?? []).map((a: { user_id: string }) => a.user_id);
+        if (userIds.length === 0) {
+          setStaff([]);
+          return;
+        }
+        const { data } = await supabase
+          .from("profiles")
+          .select("id, full_name, public_name, role")
+          .eq("is_active", true)
+          .in("id", userIds)
+          .order("full_name");
+        setStaff((data ?? []) as StaffRow[]);
+        return;
+      }
       const allowed: StaffRow["role"][] =
-        me?.role === "assistant"
-          ? ["admin", "manager", "assistant", "agent"]
-          : me?.role === "agent"
-            ? ["assistant"]
-            : ["admin", "manager", "assistant"];
+        me?.role === "agent" || me?.role === "leader"
+          ? ["admin", "manager", "owner"]
+          : ["admin", "manager", "assistant", "owner"];
       const { data } = await supabase
         .from("profiles")
         .select("id, full_name, public_name, role")

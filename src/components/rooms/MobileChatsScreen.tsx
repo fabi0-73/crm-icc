@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { BellOff, Hash, MessagesSquare, Search, Telescope } from "lucide-react";
+import { BellOff, CalendarDays, Hash, MessagesSquare, Pin, PinOff, Search, Telescope } from "lucide-react";
 import { OPEN_SEARCH_EVENT } from "@/components/GlobalSearch";
 import { useRooms } from "@/components/rooms/RoomsProvider";
 import { useIsOnline } from "@/components/presence/PresenceProvider";
@@ -49,9 +49,12 @@ function preview(room: MyRoom) {
 }
 
 function ChatRow({ room }: { room: MyRoom }) {
+  const { setPinned } = useRooms();
   const online = useIsOnline(room.dm_other_user_id);
   const unread = room.unread_count > 0;
   const muted = useRoomMuted(room.room_id);
+  const canPin = room.type === "group" || room.type === "agent_workspace";
+  const pinned = Boolean(room.pinned_at);
 
   return (
     <Link
@@ -91,6 +94,26 @@ function ChatRow({ room }: { room: MyRoom }) {
           >
             {room.display_name}
           </p>
+          <span className="flex shrink-0 items-center gap-1">
+            {canPin && (
+              <button
+                type="button"
+                title={pinned ? "Unpin group" : "Pin group"}
+                aria-label={pinned ? "Unpin group" : "Pin group"}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void setPinned(room.room_id, !pinned);
+                }}
+                className="rounded p-0.5 text-muted hover:bg-mist hover:text-ink"
+              >
+                {pinned ? (
+                  <Pin className="size-3.5 fill-current text-brand-600" />
+                ) : (
+                  <PinOff className="size-3.5 opacity-60" />
+                )}
+              </button>
+            )}
           <span
             suppressHydrationWarning
             className={`shrink-0 text-[12px] tabular-nums ${
@@ -98,6 +121,7 @@ function ChatRow({ room }: { room: MyRoom }) {
             }`}
           >
             {formatTime(room.last_message_at)}
+          </span>
           </span>
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
@@ -117,6 +141,15 @@ function ChatRow({ room }: { room: MyRoom }) {
               className="size-3.5 shrink-0 text-muted"
               aria-label="Muted"
             />
+          )}
+          {room.appointment_count != null && (
+            <span
+              className="flex shrink-0 items-center gap-0.5 text-[12px] tabular-nums text-muted"
+              title={`${room.appointment_count} appointments`}
+            >
+              <CalendarDays className="size-3.5" aria-hidden />
+              {room.appointment_count}
+            </span>
           )}
           {unread && (
             // A muted chat still counts unread, just without the loud badge.

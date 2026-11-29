@@ -17,6 +17,7 @@ import { useIsOnline } from "@/components/presence/PresenceProvider";
 import { Avatar } from "@/components/Avatar";
 import { publicDisplayName } from "@/lib/display-name";
 import { PresenceDot } from "@/components/PresenceDot";
+import { AssistantStatusControl } from "@/components/AssistantStatusControl";
 import {
   Drawer,
   DrawerContent,
@@ -179,6 +180,13 @@ export function MobileTabBar({ profile }: { profile: Profile }) {
               </div>
               <ChevronRight className="size-4 shrink-0 text-line-strong" />
             </Link>
+
+            {profile.role === "assistant" && (
+              <div className="mt-2 rounded-2xl border border-line bg-paper p-3">
+                <p className="mb-2 text-[12px] font-medium text-muted">Your status</p>
+                <AssistantStatusControl />
+              </div>
+            )}
 
             {drawerNav.length > 0 && (
               <div className="mt-1 overflow-hidden rounded-2xl border border-line bg-paper">

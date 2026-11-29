@@ -1,4 +1,4 @@
-export type Role = "admin" | "manager" | "assistant" | "agent";
+export type Role = "admin" | "manager" | "assistant" | "agent" | "under_agent" | "leader" | "owner";
 
 export type Profile = {
   id: string;
@@ -75,6 +75,8 @@ export type RoomMemberView = {
   avatar_url?: string | null;
   /** Chat-facing alias; show publicDisplayName(member), not full_name. */
   public_name?: string | null;
+  /** The name an admin set for them in this agent group. */
+  room_alias?: string | null;
 };
 
 export type MessageKind = "text" | "file" | "system";
@@ -133,6 +135,10 @@ export type MyRoom = {
   last_message_kind: MessageKind | null;
   last_message_sender: string | null;
   unread_count: number;
+  /** Agent groups, for admins and managers only; null otherwise. */
+  appointment_count?: number | null;
+  /** Personal pin; only this user sees it. */
+  pinned_at?: string | null;
 };
 
 export type HistoryPreset =

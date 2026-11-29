@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { createServiceClient } from "@/lib/supabase/server";
 import { emailToUsername } from "@/lib/username";
@@ -9,6 +10,32 @@ import { ActionForm } from "@/components/ActionForm";
 import { deactivateUser, reactivateUser } from "@/app/actions/admin";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/Table";
+
+type WorkStatus = {
+  user_id: string;
+  status: string;
+  working_minutes: number;
+  break_minutes: number;
+};
+
+function formatMins(n: number) {
+  const v = Math.max(0, Math.floor(n || 0));
+  if (v < 60) return `${v}m`;
+  const h = Math.floor(v / 60);
+  const m = v % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+function workLabel(s: WorkStatus | undefined) {
+  if (!s) return "—";
+  const name =
+    s.status === "working"
+      ? "Working"
+      : s.status === "break"
+        ? "Break"
+        : "Off Work";
+  return `${name} · W ${formatMins(s.working_minutes)} · B ${formatMins(s.break_minutes)}`;
+}
 
 /** id → username, from the auth emails. Empty map if the service key is absent. */
 async function loadUsernames(): Promise<Map<string, string>> {
@@ -26,37 +53,93 @@ async function loadUsernames(): Promise<Map<string, string>> {
   }
 }
 
-export default async function UsersPage() {
+const STATUS_FILTERS = [
+  { key: "active", label: "Active" },
+  { key: "inactive", label: "Inactive" },
+  { key: "all", label: "All" },
+] as const;
+
+type StatusFilter = (typeof STATUS_FILTERS)[number]["key"];
+
+export default async function UsersPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string }>;
+}) {
   // Managers reach this page to create assistants, and may delete
   // assistants (and only assistants). Everything else is admin-only.
   const { supabase, profile: self } = await requireRole(["admin", "manager"]);
   const isAdmin = self.role === "admin";
+  const requested = (await searchParams).status;
+  const status: StatusFilter =
+    requested === "inactive" || requested === "all" ? requested : "active";
 
-  const [{ data: users, error }, usernames] = await Promise.all([
+  const [{ data: users, error }, usernames, statusRes] = await Promise.all([
     supabase
       .from("profiles")
       .select("id, full_name, public_name, role, is_active, created_at")
       .order("full_name"),
     loadUsernames(),
+    supabase.rpc("list_assistant_statuses"),
   ]);
+  const workById = new Map(
+    ((statusRes.data ?? []) as WorkStatus[]).map((s) => [s.user_id, s]),
+  );
 
   if (error) {
     return <div className="p-6 text-sm text-red-600">{error.message}</div>;
   }
 
+  const all = users ?? [];
+  const counts: Record<StatusFilter, number> = {
+    active: all.filter((u) => u.is_active).length,
+    inactive: all.filter((u) => !u.is_active).length,
+    all: all.length,
+  };
+  // Deleted accounts are removed, so they never appear here. Deactivated
+  // accounts are Inactive and stay off this list until that filter is chosen.
+  const shown = all.filter((u) =>
+    status === "all" ? true : status === "inactive" ? !u.is_active : u.is_active,
+  );
+
   return (
     <div className="h-full overflow-y-auto">
       <PageHeader title="Users" actions={<NewUserButton actorRole={self.role} />} />
+      <div className="flex gap-2 border-b border-line bg-paper px-4 py-2.5">
+        {STATUS_FILTERS.map((f) => {
+          const selected = status === f.key;
+          return (
+            <Link
+              key={f.key}
+              href={f.key === "active" ? "/admin/users" : `/admin/users?status=${f.key}`}
+              className={`flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium ${
+                selected ? "bg-brand-600 text-white" : "bg-secondary text-muted hover:text-ink"
+              }`}
+              aria-current={selected ? "page" : undefined}
+            >
+              {f.label}
+              <span
+                className={`rounded-full px-1.5 text-[11px] font-bold tabular-nums ${
+                  selected ? "bg-white/20 text-white" : "bg-line text-muted"
+                }`}
+              >
+                {counts[f.key]}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
       <Table>
         <THead>
           <Th>Name</Th>
           <Th>Username</Th>
           <Th>Role</Th>
+              <Th>Work status</Th>
           <Th>Status</Th>
           <Th>Actions</Th>
         </THead>
         <TBody>
-          {(users ?? []).map((u) => (
+          {shown.map((u) => (
             <tr key={u.id}>
               <Td className="font-medium text-ink">
                 {u.full_name}
@@ -70,7 +153,12 @@ export default async function UsersPage() {
               <Td className="font-mono text-xs text-muted">
                 {usernames.get(u.id) ?? "—"}
               </Td>
-              <Td className="capitalize text-muted">{u.role}</Td>
+              <Td className="capitalize text-muted">{u.role === "under_agent" ? "under agent" : u.role === "owner" ? "owner" : u.role}</Td>
+              <Td className="text-[12px] text-muted">
+                {u.role === "assistant"
+                  ? workLabel(workById.get(u.id))
+                  : "—"}
+              </Td>
               <Td>
                 <span
                   className={`inline-flex items-center gap-1.5 ${
@@ -137,6 +225,13 @@ export default async function UsersPage() {
               </Td>
             </tr>
           ))}
+          {shown.length === 0 && (
+            <tr>
+              <td colSpan={5} className="px-4 py-10 text-center text-sm text-muted">
+                {status === "inactive" ? "No inactive accounts." : "No accounts."}
+              </td>
+            </tr>
+          )}
         </TBody>
       </Table>
     </div>

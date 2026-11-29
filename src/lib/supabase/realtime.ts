@@ -247,6 +247,8 @@ export async function fetchRoomMembers(
     } | null;
   };
 
+  const aliases = await fetchRoomAliases(supabase, roomId);
+
   return ((data ?? []) as unknown as Row[])
     .filter((r): r is Row & { profiles: NonNullable<Row["profiles"]> } =>
       Boolean(r.profiles),
@@ -261,7 +263,22 @@ export async function fetchRoomMembers(
       last_delivered_at: r.last_delivered_at,
       avatar_url: r.profiles.avatar_url,
       public_name: r.profiles.public_name,
+      room_alias: aliases.get(r.profiles.id) ?? null,
     }));
+}
+
+/** Names an admin set for people in this agent group, by user id. */
+export async function fetchRoomAliases(
+  supabase: SupabaseClient,
+  roomId: string,
+): Promise<Map<string, string>> {
+  const { data } = await supabase
+    .from("room_member_aliases")
+    .select("user_id, alias")
+    .eq("room_id", roomId);
+  return new Map(
+    ((data ?? []) as { user_id: string; alias: string }[]).map((a) => [a.user_id, a.alias]),
+  );
 }
 
 /**
@@ -297,6 +314,7 @@ export async function fetchMessagesBefore(
     .from("messages")
     .select("*")
     .eq("room_id", roomId)
+    .is("deleted_at", null)
     .lt("created_at", before)
     .order("created_at", { ascending: false })
     .limit(limit);
@@ -314,6 +332,7 @@ export async function fetchRecentMessages(
     .from("messages")
     .select("*")
     .eq("room_id", roomId)
+    .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(limit);
 

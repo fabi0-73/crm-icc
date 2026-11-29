@@ -16,6 +16,14 @@ export default async function AgentsPage() {
     return <div className="p-6 text-sm text-red-700">{error.message}</div>;
   }
 
+  const { data: counts } = await supabase.rpc("agent_appointment_counts");
+  const countByAgent = new Map(
+    ((counts ?? []) as { agent_id: string; appointments: number }[]).map((c) => [
+      c.agent_id,
+      c.appointments,
+    ]),
+  );
+
   return (
     <div className="mx-auto h-full max-w-3xl overflow-y-auto bg-paper sm:border-x sm:border-line">
       <PageHeader title="Agents" actions={<CreateAgentButton />} />
@@ -33,6 +41,11 @@ export default async function AgentsPage() {
                 </p>
                 <p className="text-xs capitalize text-muted">{a.status}</p>
               </div>
+              {countByAgent.has(a.id) && (
+                <span className="shrink-0 text-xs tabular-nums text-muted">
+                  {countByAgent.get(a.id)} appointments
+                </span>
+              )}
             </Link>
           </li>
         ))}

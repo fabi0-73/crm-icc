@@ -42,7 +42,7 @@ export type DeletionFootprint = {
   blockedReason?: string;
 };
 
-const STAFF_ROLES: Role[] = ["admin", "manager", "assistant"];
+const STAFF_ROLES: Role[] = ["admin", "manager", "assistant", "under_agent", "leader", "owner"];
 
 export async function createUserAccount(
   _prev: ActionState,
@@ -365,6 +365,8 @@ async function buildFootprint(
     addedBy,
     assignedBy,
     auditEntries,
+    appointments,
+    shiftReports,
   ] = await Promise.all([
     countRows(service, "messages", "sender_id", userId),
     countRows(service, "room_members", "user_id", userId),
@@ -373,6 +375,8 @@ async function buildFootprint(
     countRows(service, "room_members", "added_by", userId),
     countRows(service, "assignments", "assigned_by", userId),
     countRows(service, "audit_logs", "actor_id", userId),
+    countRows(service, "appointments", "created_by", userId),
+    countRows(service, "shift_reports", "created_by", userId),
   ]);
 
   let workspace: DeletionFootprint["workspace"] = null;
@@ -386,6 +390,21 @@ async function buildFootprint(
   let blockedReason: string | undefined;
   if (userId === actorId) {
     blockedReason = "You can't delete the account you're signed in with.";
+  } else if (appointments > 0 || shiftReports > 0) {
+    // Deleting their messages takes every appointment and shift report
+    // posted with them (both cascade from the message). People who leave
+    // are deactivated instead: the login stops, their work stays counted.
+    const work = [
+      appointments > 0 &&
+        `${appointments} appointment${appointments === 1 ? "" : "s"}`,
+      shiftReports > 0 &&
+        `${shiftReports} shift report${shiftReports === 1 ? "" : "s"}`,
+    ]
+      .filter(Boolean)
+      .join(" and ");
+    blockedReason =
+      `${profile.full_name} has ${work}. Deleting the account would erase them, ` +
+      "so deactivate it instead: they can no longer sign in, and their work stays in the counts and the Excel.";
   } else if (profile.role === "admin") {
     const { count } = await service
       .from("profiles")
@@ -624,11 +643,6 @@ export async function renameUser(
       .maybeSingle<{ id: string }>();
     if (agent) {
       await service.from("agents").update({ display_name: fullName }).eq("id", agent.id);
-      await service
-        .from("rooms")
-        .update({ name: fullName })
-        .eq("agent_id", agent.id)
-        .eq("type", "agent_workspace");
     }
     revalidatePath("/agents");
   }
@@ -672,15 +686,18 @@ export async function updateMyName(
 }
 
 /**
- * Admin assigns (or clears) the manager responsible for an agent. (#3)
+ * Admin sets the managers responsible for an agent (zero or more).
  */
-export async function setAgentManager(
+export async function setAgentManagers(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  await requireRole(["admin"]);
+  const { user } = await requireRole(["admin"]);
   const agentId = String(formData.get("agent_id") ?? "");
-  const managerId = String(formData.get("manager_id") ?? "").trim();
+  const managerIds = String(formData.get("manager_ids") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   if (!agentId) return { error: "Missing agent." };
 
   let service;
@@ -690,35 +707,59 @@ export async function setAgentManager(
     return { error: friendlyAuthError((e as Error).message, "Server misconfigured.") };
   }
 
-  if (managerId) {
-    const { data: mgr } = await service
+  if (managerIds.length > 0) {
+    const { data: mgrs } = await service
       .from("profiles")
-      .select("role, is_active")
-      .eq("id", managerId)
-      .maybeSingle<{ role: Role; is_active: boolean }>();
-    if (!mgr || !mgr.is_active || mgr.role !== "manager") {
-      return { error: "Pick an active manager." };
+      .select("id, role, is_active")
+      .in("id", managerIds);
+    const ok = new Set(
+      (mgrs ?? [])
+        .filter(
+          (m: { id: string; role: Role; is_active: boolean }) =>
+            m.is_active && m.role === "manager",
+        )
+        .map((m: { id: string }) => m.id),
+    );
+    if (ok.size !== managerIds.length) {
+      return { error: "Pick only active managers." };
     }
   }
 
-  // Who was responsible before, so a reassignment can hand the room over.
-  const { data: before } = await service
-    .from("agents")
+  const { data: previousRows } = await service
+    .from("agent_managers")
     .select("manager_id")
-    .eq("id", agentId)
-    .maybeSingle<{ manager_id: string | null }>();
-  const previousManagerId = before?.manager_id ?? null;
+    .eq("agent_id", agentId);
+  const previousIds = (previousRows ?? []).map(
+    (r: { manager_id: string }) => r.manager_id,
+  );
 
-  const { error } = await service
+  const { error: clearError } = await service
+    .from("agent_managers")
+    .delete()
+    .eq("agent_id", agentId);
+  if (clearError) return { error: clearError.message };
+
+  if (managerIds.length > 0) {
+    const { error: insertError } = await service.from("agent_managers").insert(
+      managerIds.map((managerId) => ({
+        agent_id: agentId,
+        manager_id: managerId,
+        assigned_by: user.id,
+      })),
+    );
+    if (insertError) return { error: insertError.message };
+  }
+
+  // Keep agents.manager_id in sync with one of the managers (or null) so
+  // anything still reading the old column sees a valid assignment.
+  const { error: syncError } = await service
     .from("agents")
-    .update({ manager_id: managerId || null })
+    .update({ manager_id: managerIds[0] ?? null })
     .eq("id", agentId);
-  if (error) return { error: error.message };
+  if (syncError) return { error: syncError.message };
 
-  // Assigning a manager has to actually put them IN the agent's workspace —
-  // manager_id alone grants nothing, and get_my_rooms is membership-keyed, so
-  // without this the room never appears for them. room_members is in the
-  // realtime publication, so everyone's roster updates without a refresh.
+  // Each manager must be IN the agent's workspace — the join table alone
+  // grants nothing, and get_my_rooms is membership-keyed.
   const { data: room } = await service
     .from("rooms")
     .select("id, created_by")
@@ -727,35 +768,36 @@ export async function setAgentManager(
     .maybeSingle<{ id: string; created_by: string }>();
 
   if (room) {
-    if (managerId) {
-      await service
-        .from("room_members")
-        .upsert(
-          {
-            room_id: room.id,
-            user_id: managerId,
-            added_by: managerId,
-            can_view_history_from: null,
-          },
-          { onConflict: "room_id,user_id", ignoreDuplicates: true },
-        );
+    const next = new Set(managerIds);
+    for (const managerId of managerIds) {
+      await service.from("room_members").upsert(
+        {
+          room_id: room.id,
+          user_id: managerId,
+          added_by: managerId,
+          can_view_history_from: null,
+        },
+        { onConflict: "room_id,user_id", ignoreDuplicates: true },
+      );
     }
-    // Hand over: drop the outgoing manager, but never strip the person who
-    // created the workspace (usually an admin) of their own room.
-    if (
-      previousManagerId &&
-      previousManagerId !== managerId &&
-      previousManagerId !== room.created_by
-    ) {
+    for (const previousId of previousIds) {
+      if (next.has(previousId) || previousId === room.created_by) continue;
       await service
         .from("room_members")
         .delete()
         .eq("room_id", room.id)
-        .eq("user_id", previousManagerId);
+        .eq("user_id", previousId);
     }
   }
 
   revalidatePath(`/agents/${agentId}`);
   revalidatePath("/rooms", "layout");
-  return { success: managerId ? "Manager assigned." : "Manager cleared." };
+  return {
+    success:
+      managerIds.length === 0
+        ? "Managers cleared."
+        : managerIds.length === 1
+          ? "Manager assigned."
+          : "Managers assigned.",
+  };
 }

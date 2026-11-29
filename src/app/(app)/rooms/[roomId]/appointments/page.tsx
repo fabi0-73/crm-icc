@@ -1,0 +1,58 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requireRole } from "@/lib/auth";
+import { AgentGroupAppointments } from "@/components/AgentGroupAppointments";
+import { BackIcon } from "@/components/icons";
+
+/**
+ * Appointments booked in one agent group. Admins, managers, assistants,
+ * the agent, and under agents can open the list and set each status.
+ */
+export default async function AgentGroupAppointmentsPage({
+  params,
+}: {
+  params: Promise<{ roomId: string }>;
+}) {
+  const { roomId } = await params;
+  const { supabase, profile } = await requireRole([
+    "admin",
+    "manager",
+    "assistant",
+    "agent",
+    "under_agent",
+  ]);
+
+  const { data: allowed } = await supabase.rpc("can_review_agent_group", {
+    p_room: roomId,
+  });
+  if (!allowed) notFound();
+
+  const { data: room } = await supabase
+    .from("rooms")
+    .select("id, name, type")
+    .eq("id", roomId)
+    .maybeSingle<{ id: string; name: string; type: string }>();
+  if (!room || room.type !== "agent_workspace") notFound();
+
+  return (
+    <div className="h-full overflow-y-auto bg-paper">
+      <div className="border-b border-line px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <Link
+          href={`/rooms/${roomId}`}
+          className="inline-flex items-center gap-1 text-[13px] font-medium text-brand-600 hover:text-brand-700"
+        >
+          <BackIcon size={15} /> {room.name}
+        </Link>
+        <h1 className="mt-1 text-lg font-semibold text-ink">Appointments</h1>
+        <p className="text-[13px] text-muted">
+          Filter by period, then download Excel or CSV.
+        </p>
+      </div>
+
+      <AgentGroupAppointments
+        roomId={roomId}
+        canComment={profile.role === "assistant"}
+      />
+    </div>
+  );
+}
