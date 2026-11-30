@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth";
+import { hasAdminPowers } from "@/lib/roles";
 import { createServiceClient } from "@/lib/supabase/server";
 import { emailToUsername } from "@/lib/username";
 import { NewUserButton } from "@/components/NewUserButton";
@@ -69,7 +70,7 @@ export default async function UsersPage({
   // Managers reach this page to create assistants, and may delete
   // assistants (and only assistants). Everything else is admin-only.
   const { supabase, profile: self } = await requireRole(["admin", "manager"]);
-  const isAdmin = self.role === "admin";
+  const isAdmin = hasAdminPowers(self.role);
   const requested = (await searchParams).status;
   const status: StatusFilter =
     requested === "inactive" || requested === "all" ? requested : "active";

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { publicDisplayName } from "@/lib/display-name";
 import { requireProfile } from "@/lib/auth";
+import { hasAdminPowers } from "@/lib/roles";
 import { ChatRoom } from "@/components/ChatRoom";
 import { JoinRoomPrompt } from "@/components/JoinRoomPrompt";
 import { fetchRecentMessages, fetchRoomAliases } from "@/lib/supabase/realtime";
@@ -69,7 +70,7 @@ export default async function RoomPage({
     if (profile.role === "manager") {
       return <JoinRoomPrompt roomId={room.id} roomName={room.name} />;
     }
-    if (profile.role !== "admin") notFound();
+    if (!hasAdminPowers(profile.role)) notFound();
     // admin → fall through and render the room read-only
   }
 

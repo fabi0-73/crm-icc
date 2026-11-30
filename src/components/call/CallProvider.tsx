@@ -369,7 +369,7 @@ export function CallProvider({
         if (live) {
           setPeerWatchesScreens({
             peerId: oneToOnePeer,
-            ok: role === "admin" || role === "manager",
+            ok: role === "admin" || role === "owner" || role === "manager",
           });
         }
       });
@@ -390,7 +390,7 @@ export function CallProvider({
   useEffect(
     () =>
       setCanRecord(
-        (userRole === "admin" || userRole === "manager") && recordingSupported(),
+        (userRole === "admin" || userRole === "owner" || userRole === "manager") && recordingSupported(),
       ),
     [userRole],
   );
@@ -1457,7 +1457,7 @@ export function CallProvider({
   endCallRef.current = hangup;
 
 
-  const canManageCall = userRole === "admin" || userRole === "manager";
+  const canManageCall = userRole === "admin" || userRole === "owner" || userRole === "manager";
 
   /**
    * Ring someone into a call that is already running. The invite carries the

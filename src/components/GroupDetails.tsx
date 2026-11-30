@@ -18,6 +18,7 @@ import {
 import { Modal, useModal } from "@/components/Modal";
 import { Avatar } from "@/components/Avatar";
 import { publicDisplayName } from "@/lib/display-name";
+import { hasAdminPowers } from "@/lib/roles";
 import { MuteToggle, PersonMuteButton } from "@/components/MuteToggle";
 import { PresenceDot } from "@/components/PresenceDot";
 import { AssistantStatusBadge } from "@/components/AssistantStatusControl";
@@ -76,7 +77,7 @@ export function GroupDetails({
 }) {
   const router = useRouter();
   const isGroup = roomType === "group";
-  const appManager = currentUserRole === "admin" || currentUserRole === "manager";
+  const appManager = hasAdminPowers(currentUserRole) || currentUserRole === "manager";
   // Group admins run the room; app admins/managers can run any group.
   // Adding members, leaving, removing, renaming, roles, avatar — all
   // group-admin / app-manager actions. A plain assistant member sees none
@@ -87,18 +88,18 @@ export function GroupDetails({
   // own admins and the Admin role only — not every manager. Mirrors the
   // rule inside set_room_background.
   const canSetBackground =
-    isGroup && (myRoomRole === "admin" || currentUserRole === "admin");
+    isGroup && (myRoomRole === "admin" || hasAdminPowers(currentUserRole));
   // Deletion: an app admin removes ANY group; a manager or assistant removes
   // only a group they created. Mirrors the server rule in delete_room so the
   // button is never shown to someone the RPC would reject.
   const canDelete =
     isGroup &&
-    (currentUserRole === "admin" || roomCreatedBy === currentUserId);
+    (hasAdminPowers(currentUserRole) || roomCreatedBy === currentUserId);
   // Group and agent group names: the Admin role only (rename_room, 0034).
-  const canRename = currentUserRole === "admin";
+  const canRename = hasAdminPowers(currentUserRole);
   const showSettings = canManage || (roomType === "agent_workspace" && canRename);
   // Each agent group's name for its assistants: admins only (0034).
-  const canSetAlias = roomType === "agent_workspace" && currentUserRole === "admin";
+  const canSetAlias = roomType === "agent_workspace" && hasAdminPowers(currentUserRole);
 
   const addModal = useModal();
   const settingsModal = useModal();
@@ -252,7 +253,9 @@ export function GroupDetails({
               self={m.id === currentUserId}
               canManage={canManage}
               onlyAdmin={m.room_role === "admin" && admins === 1}
-              showWorkStatus={appManager && m.role === "assistant"}
+              showWorkStatus={
+                appManager && (m.role === "assistant" || m.role === "manager")
+              }
               busy={busy}
               onRemove={() => onRemove(m.id)}
               onSetRole={(role) => onSetRole(m.id, role)}
@@ -522,7 +525,7 @@ function AddMembersModal({
       .from("profiles")
       .select("id, full_name, public_name, role")
       .eq("is_active", true)
-      .in("role", ["admin", "manager", "assistant"])
+      .in("role", ["admin", "owner", "manager", "assistant"])
       .order("full_name")
       .then(({ data }) => {
         const existing = new Set(existingIds);

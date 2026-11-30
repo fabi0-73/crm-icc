@@ -45,7 +45,7 @@ export function SeenByDialog({
   const readers = members.filter(
     (m) =>
       m.id !== message.sender_id &&
-      (!ownMessagesOnly || m.role === "admin" || m.role === "manager"),
+      (!ownMessagesOnly || m.role === "admin" || m.role === "owner" || m.role === "manager"),
   );
   const seen = readers
     .filter((m) => m.last_read_at && Date.parse(m.last_read_at) >= sentAt)

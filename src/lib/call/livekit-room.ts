@@ -249,7 +249,7 @@ const STAGE_TTL_MS = 25_000;
 
 /** The only roles that see shared screens. Everyone else (the dialers)
  *  sees no one's screen but their own. */
-const SCREEN_SUPERVISORS = new Set(["admin", "manager"]);
+const SCREEN_SUPERVISORS = new Set(["admin", "owner", "manager"]);
 const isSupervisor = (p: { attributes?: Record<string, string> }) =>
   SCREEN_SUPERVISORS.has(p.attributes?.role ?? "");
 

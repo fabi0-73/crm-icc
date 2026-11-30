@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/auth";
+import { hasAdminPowers } from "@/lib/roles";
 import { SwapAssistantsButton } from "@/components/SwapAssistantsButton";
 import { AgentManagerSelect } from "@/components/AgentManagerSelect";
 import { DeleteAgentChatHistoryButton } from "@/components/DeleteAgentChatHistoryButton";
@@ -19,7 +20,7 @@ export default async function AgentDetailPage({
 }) {
   const { agentId } = await params;
   const { supabase, profile: self } = await requireRole(["admin"]);
-  const isAdmin = self.role === "admin";
+  const isAdmin = hasAdminPowers(self.role);
 
   const { data: agent } = await supabase
     .from("agents")

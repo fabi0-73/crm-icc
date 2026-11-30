@@ -3,65 +3,212 @@
   "short_name": "ICC Desk",
   "description": "Internal messaging for agent support teams",
   "id": "/",
-  "start_url": "/rooms",
+  "lang": "en-US",
+  "dir": "ltr",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": [
+    "tabbed",
+    "window-controls-overlay",
+    "standalone"
+  ],
+  "tab_strip": {
+    "home_tab": {
+      "scope_patterns": [
+        {
+          "pathname": "/rooms"
+        }
+      ]
+    },
+    "new_tab_button": {
+      "url": "https://chat.icenterconsult.com/rooms"
+    }
+  },
+  "note_taking": {
+    "new_note_url": "https://chat.icenterconsult.com/rooms"
+  },
   "orientation": "portrait",
   "background_color": "#f8fafc",
   "theme_color": "#f8fafc",
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
+  "edge_side_panel": {
+    "preferred_width": 400
+  },
+  "protocol_handlers": [
+    {
+      "protocol": "web+iccdesk",
+      "url": "/rooms?link=%s"
+    }
+  ],
+  "share_target": {
+    "action": "https://chat.icenterconsult.com/rooms",
+    "method": "GET",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  },
+  "widgets": [
+    {
+      "name": "ICC Desk",
+      "short_name": "ICC Desk",
+      "description": "Jump back into your team chats",
+      "tag": "icc-desk-status",
+      "template": "icc-desk-status",
+      "ms_ac_template": "https://chat.icenterconsult.com/widgets/status-template.json",
+      "data": "https://chat.icenterconsult.com/widgets/status-data.json",
+      "type": "application/json",
+      "auth": false,
+      "update": 86400,
+      "screenshots": [
+        {
+          "src": "https://chat.icenterconsult.com/widgets/preview.png",
+          "sizes": "600x400",
+          "label": "ICC Desk chats widget"
+        }
+      ],
+      "icons": [
+        {
+          "src": "https://chat.icenterconsult.com/icons/icon-96.png",
+          "sizes": "96x96"
+        }
+      ]
+    }
+  ],
+  "categories": [
+    "business",
+    "productivity",
+    "social"
+  ],
+  "iarc_rating_id": "e84b072d-71b3-4d3e-86ae-31a8ce4e53b7",
+  "prefer_related_applications": false,
+  "related_applications": [
+    {
+      "platform": "play",
+      "id": "com.iccdesk.app",
+      "url": "https://play.google.com/store/apps/details?id=com.iccdesk.app"
+    }
+  ],
+  "scope_extensions": [
+    {
+      "type": "origin",
+      "origin": "https://iccdesk.duckdns.org"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Open chats",
+      "short_name": "Chats",
+      "description": "Go to your rooms and conversations",
+      "url": "https://chat.icenterconsult.com/rooms",
+      "icons": [
+        {
+          "src": "https://chat.icenterconsult.com/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "short_name": "Account",
+      "description": "Open your account settings",
+      "url": "https://chat.icenterconsult.com/account",
+      "icons": [
+        {
+          "src": "https://chat.icenterconsult.com/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Agents",
+      "short_name": "Agents",
+      "description": "Open the agents list",
+      "url": "https://chat.icenterconsult.com/agents",
+      "icons": [
+        {
+          "src": "https://chat.icenterconsult.com/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "https://chat.icenterconsult.com/rooms",
+      "accept": {
+        "image/png": [
+          ".png"
+        ],
+        "image/jpeg": [
+          ".jpg",
+          ".jpeg"
+        ],
+        "image/webp": [
+          ".webp"
+        ],
+        "image/gif": [
+          ".gif"
+        ],
+        "application/pdf": [
+          ".pdf"
+        ]
+      }
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "https://chat.icenterconsult.com/screenshots/wide.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "ICC Desk sign-in on desktop"
+    },
+    {
+      "src": "https://chat.icenterconsult.com/screenshots/narrow.png",
+      "sizes": "1080x1920",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "ICC Desk sign-in on mobile"
+    }
+  ],
   "icons": [
     {
-      "src": "/icons/icon-48.webp",
-      "type": "image/webp",
-      "sizes": "48x48",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-72.webp",
-      "type": "image/webp",
-      "sizes": "72x72",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-96.webp",
-      "type": "image/webp",
-      "sizes": "96x96",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-128.webp",
-      "type": "image/webp",
-      "sizes": "128x128",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-192.webp",
-      "type": "image/webp",
+      "src": "https://chat.icenterconsult.com/icons/icon-192.png",
       "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-256.webp",
-      "type": "image/webp",
+      "src": "https://chat.icenterconsult.com/icons/icon-256.png",
       "sizes": "256x256",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-512.webp",
-      "type": "image/webp",
-      "sizes": "512x512",
+      "src": "https://chat.icenterconsult.com/icons/icon-384.png",
+      "sizes": "384x384",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-192.webp",
-      "type": "image/webp",
-      "sizes": "192x192",
-      "purpose": "maskable"
+      "src": "https://chat.icenterconsult.com/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
     },
     {
-      "src": "/icons/icon-512.webp",
-      "type": "image/webp",
+      "src": "https://chat.icenterconsult.com/icons/icon-512.png",
       "sizes": "512x512",
+      "type": "image/png",
       "purpose": "maskable"
     }
   ]

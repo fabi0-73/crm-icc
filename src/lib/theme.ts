@@ -61,3 +61,6 @@ export const themeInitScript = `(function(){try{var k=${JSON.stringify(
 )};var t=window.localStorage.getItem(k);if(t!=="light"&&t!=="dark"&&t!=="system"){t=${JSON.stringify(
   DEFAULT_THEME,
 )};}var d=t==="dark"||(t==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var e=document.documentElement;if(d){e.classList.add("dark");}else{e.classList.remove("dark");}}catch(_){}})();`;
+
+/** Registers the PWA service worker as early as possible (helps PWABuilder / Lighthouse detect it). */
+export const serviceWorkerInitScript = `(function(){if(!("serviceWorker" in navigator))return;var register=function(){navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(function(){})};if(document.readyState==="complete"){register()}else{window.addEventListener("load",register)}}());`;

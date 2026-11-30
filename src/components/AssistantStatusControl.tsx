@@ -14,44 +14,89 @@ const OPTIONS: { value: AssistantStatusValue; label: string }[] = [
   { value: "off_work", label: "Off Work" },
 ];
 
-/** Assistants set their own Working / Break / Off Work status. */
+/** Assistants and managers set their own Working / Break / Off Work status. */
 export function AssistantStatusControl({ compact = false }: { compact?: boolean }) {
-  const { myStatus, setMyStatus, busy } = useAssistantStatuses();
+  const { myStatus, setMyStatus, busy, canSet, lastError } = useAssistantStatuses();
   const value = myStatus?.status ?? "off_work";
+  if (!canSet) return null;
 
   if (compact) {
     return (
-      <select
-        aria-label="Your status"
-        value={value}
-        disabled={busy}
-        onChange={(e) => void setMyStatus(e.target.value as AssistantStatusValue)}
-        className="max-w-[7.5rem] truncate rounded-md border border-white/15 bg-white/10 px-1.5 py-0.5 text-[11px] text-white outline-none hover:bg-white/15 disabled:opacity-50"
-      >
-        {OPTIONS.map((o) => (
-          <option key={o.value} value={o.value} className="text-ink">
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <div className="flex max-w-full flex-col items-end gap-0.5">
+        <div
+          role="radiogroup"
+          aria-label="Your status"
+          className="flex max-w-full flex-wrap justify-end gap-1"
+        >
+          {OPTIONS.map((o) => {
+            const active = value === o.value;
+            return (
+              <button
+                key={o.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={busy}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void setMyStatus(o.value);
+                }}
+                className={`rounded-md px-1.5 py-0.5 text-[11px] outline-none disabled:opacity-50 ${
+                  active
+                    ? "bg-white/20 text-white ring-1 ring-white/30"
+                    : "text-white/70 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                {o.label}
+              </button>
+            );
+          })}
+        </div>
+        {lastError && (
+          <span className="max-w-[10rem] truncate text-[10px] text-red-300" title={lastError}>
+            Couldn&apos;t save
+          </span>
+        )}
+      </div>
     );
   }
 
   return (
     <div className="space-y-2">
-      <select
+      <div
+        role="radiogroup"
         aria-label="Your status"
-        value={value}
-        disabled={busy}
-        onChange={(e) => void setMyStatus(e.target.value as AssistantStatusValue)}
-        className="h-10 w-full rounded-xl border border-line bg-paper px-3 text-[14px] text-ink outline-none focus:border-brand-500 disabled:opacity-50"
+        className="flex flex-wrap gap-1.5"
       >
-        {OPTIONS.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+        {OPTIONS.map((o) => {
+          const active = value === o.value;
+          return (
+            <button
+              key={o.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={busy}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                void setMyStatus(o.value);
+              }}
+              className={`h-10 flex-1 rounded-xl border px-3 text-[13px] font-medium outline-none transition-colors disabled:opacity-50 ${
+                active
+                  ? "border-brand-500 bg-brand-500/10 text-brand-700"
+                  : "border-line bg-paper text-ink hover:border-brand-300"
+              }`}
+            >
+              {o.label}
+            </button>
+          );
+        })}
+      </div>
+      {lastError && (
+        <p className="text-[12px] text-red-600">{lastError}</p>
+      )}
       {myStatus && (
         <p className="text-[12px] text-muted">
           Working {formatMinutes(myStatus.working_minutes)} · Break{" "}

@@ -10,6 +10,7 @@ import {
 import {
   applyTheme,
   DEFAULT_THEME,
+  isTheme,
   readStoredTheme,
   THEME_STORAGE_KEY,
   type Theme,
@@ -24,27 +25,24 @@ type ThemeContextValue = {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+const THEME_BROADCAST = "icc-theme";
+
 /**
  * Owns the runtime theme: reads the persisted preference on mount, keeps the
  * `.dark` class on <html> in sync, and (in "system" mode) follows live OS
- * changes. The no-flash script in layout.tsx has already set the correct class
- * before this mounts, so there is no flash while we catch up.
+ * changes. Other tabs/windows pick up changes via storage + BroadcastChannel.
  */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // Start from the default so server and client first render agree; the real
-  // stored value is loaded in the effect below (hence the `mounted` gate).
   const [theme, setThemeState] = useState<Theme>(DEFAULT_THEME);
   const [mounted, setMounted] = useState(false);
 
-  // Load the persisted preference once, after hydration.
   useEffect(() => {
     setThemeState(readStoredTheme());
     setMounted(true);
   }, []);
 
-  // Apply the class, and (only in "system" mode) subscribe to OS changes.
   useEffect(() => {
-    if (!mounted) return; // don't clobber the boot script's class before load
+    if (!mounted) return;
     applyTheme(theme);
 
     if (theme !== "system") return;
@@ -55,12 +53,52 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => mql.removeEventListener("change", onChange);
   }, [theme, mounted]);
 
+  // Sync when another tab/window changes theme.
+  useEffect(() => {
+    const applyFromElsewhere = (next: unknown) => {
+      if (!isTheme(next)) return;
+      setThemeState(next);
+      applyTheme(next);
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== THEME_STORAGE_KEY || e.newValue == null) return;
+      applyFromElsewhere(e.newValue);
+    };
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel(THEME_BROADCAST);
+      bc.onmessage = (e) => applyFromElsewhere(e.data);
+    } catch {
+      /* unsupported */
+    }
+
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      try {
+        bc?.close();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, []);
+
   const setTheme = useCallback((next: Theme) => {
     setThemeState(next);
+    applyTheme(next);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
       /* storage may be unavailable (private mode) — apply still runs */
+    }
+    try {
+      const bc = new BroadcastChannel(THEME_BROADCAST);
+      bc.postMessage(next);
+      bc.close();
+    } catch {
+      /* unsupported */
     }
   }, []);
 

@@ -7,6 +7,9 @@ import { sitePath } from "@/lib/site-url";
 const PUBLIC_PATHS = ["/login"];
 
 function isPublic(pathname: string) {
+  // Bare "/" must be public too: PWABuilder's Windows packager loads the
+  // site root and fails icon detection if that URL 307s to /login.
+  if (pathname === "/") return true;
   return PUBLIC_PATHS.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`),
   );
@@ -77,7 +80,10 @@ export async function updateSession(request: NextRequest) {
     return redirectPublic(request, `/login?next=${next}`);
   }
 
-  if (user && pathname === "/login") {
+  // Logged-in users landing on "/" or /login go to rooms.
+  // Anonymous "/" stays public (HTTP 200) — a 307 from the bare domain
+  // breaks PWABuilder Windows packaging ("Failed to find any icons").
+  if (user && (pathname === "/login" || pathname === "/")) {
     return redirectPublic(request, "/rooms");
   }
 

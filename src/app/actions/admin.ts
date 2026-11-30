@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth";
+import { hasAdminPowers } from "@/lib/roles";
 import { createServiceClient } from "@/lib/supabase/server";
 import {
   emailToUsername,
@@ -405,7 +406,7 @@ async function buildFootprint(
     blockedReason =
       `${profile.full_name} has ${work}. Deleting the account would erase them, ` +
       "so deactivate it instead: they can no longer sign in, and their work stays in the counts and the Excel.";
-  } else if (profile.role === "admin") {
+  } else if (hasAdminPowers(profile.role)) {
     const { count } = await service
       .from("profiles")
       .select("*", { count: "exact", head: true })
@@ -442,7 +443,7 @@ async function assertMayDeleteUser(
   actorRole: Role,
   targetId: string,
 ): Promise<string | null> {
-  if (actorRole === "admin") return null;
+  if (hasAdminPowers(actorRole)) return null;
   if (actorRole !== "manager") return "You don't have access to do that.";
   const { data: target } = await service
     .from("profiles")

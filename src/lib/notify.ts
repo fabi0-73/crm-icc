@@ -62,8 +62,8 @@ export function notify(opts: NotifyOptions): void {
     const n = new Notification(opts.title, {
       body: opts.body,
       tag: opts.tag,
-      icon: "/icons/icon-192.webp",
-      badge: "/icons/icon-96.webp",
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-96.png",
     });
     if (opts.url) {
       n.onclick = () => {
@@ -111,8 +111,7 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
     return null;
   }
   try {
-    const existing = await navigator.serviceWorker.getRegistration("/");
-    if (existing) return existing;
+    // Always call register() so updates to public/sw.js are detected.
     return await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   } catch {
     return null;

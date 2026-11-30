@@ -1,4 +1,5 @@
 import { requireProfile } from "@/lib/auth";
+import { hasAdminPowers } from "@/lib/roles";
 import { MobileChatsScreen } from "@/components/rooms/MobileChatsScreen";
 
 export default async function RoomsPage() {
@@ -7,7 +8,7 @@ export default async function RoomsPage() {
   // Agents now share the dashboard too (they have the sidebar + RoomsProvider),
   // so no special-case redirect — their workspace + DMs list here like anyone's.
   const canCreateGroup =
-    profile.role === "admin" ||
+    hasAdminPowers(profile.role) ||
     profile.role === "manager" ||
     profile.role === "assistant";
 

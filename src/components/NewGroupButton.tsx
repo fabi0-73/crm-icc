@@ -43,7 +43,7 @@ export function NewGroupButton({
       .from("profiles")
       .select("id, full_name, public_name, role")
       .eq("is_active", true)
-      .in("role", ["admin", "manager", "assistant"])
+      .in("role", ["admin", "owner", "manager", "assistant"])
       .order("full_name")
       .then(({ data }) => setStaff((data ?? []) as typeof staff));
   }, [open]);

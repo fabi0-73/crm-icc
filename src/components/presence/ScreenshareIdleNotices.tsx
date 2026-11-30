@@ -22,7 +22,7 @@ type Card = { id: string; name: string; body: string };
 
 export function ScreenshareIdleNotices({ compact = false }: { compact?: boolean }) {
   const { selfId, userRole, phase, call, sharing, groupPeers, remoteHasVideo } = useCall();
-  const supervisor = userRole === "admin" || userRole === "manager";
+  const supervisor = userRole === "admin" || userRole === "owner" || userRole === "manager";
   const supabase = useMemo(() => createClient(), []);
   const [cards, setCards] = useState<Card[]>([]);
   const shownAway = useRef(new Set<string>());

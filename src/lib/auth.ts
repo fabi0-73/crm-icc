@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import type { Profile, Role } from "@/lib/types";
+export { hasAdminPowers } from "@/lib/roles";
 
 /** Dedupes auth+profile within a single RSC request (layout + page). */
 export const getSessionUser = cache(async () => {
@@ -37,7 +38,10 @@ export async function requireProfile() {
 
 export async function requireRole(roles: Role[]) {
   const ctx = await requireProfile();
-  if (!roles.includes(ctx.profile.role)) {
+  const allowed = new Set<Role>(roles);
+  // Owner inherits every gate that names admin.
+  if (allowed.has("admin")) allowed.add("owner");
+  if (!allowed.has(ctx.profile.role)) {
     throw new Error("Permission denied");
   }
   return ctx;

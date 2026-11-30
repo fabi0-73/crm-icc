@@ -129,8 +129,8 @@ export function GlobalSearch() {
         // someone this person isn't allowed to message.
         const allowed: Profile["role"][] =
           me?.role === "agent"
-            ? ["admin", "manager"]
-            : ["admin", "manager", "assistant"];
+            ? ["admin", "owner", "manager"]
+            : ["admin", "owner", "manager", "assistant"];
 
         // Either name matches. Quoted so commas or brackets in what was
         // typed can't break PostgREST's or() syntax.

@@ -1,0 +1,8 @@
+{
+  "https://chat.icenterconsult.com/": {
+    "scope": "/"
+  },
+  "https://iccdesk.duckdns.org/": {
+    "scope": "/"
+  }
+}

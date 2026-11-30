@@ -38,21 +38,21 @@ const DRAWER_NAV: {
     href: "/agents",
     label: "Agents",
     sub: "Directory and assignments",
-    roles: ["admin"],
+    roles: ["admin", "owner"],
     icon: ContactRound,
   },
   {
     href: "/admin/users",
     label: "User management",
     sub: "Create staff logins and reset passwords",
-    roles: ["admin", "manager"],
+    roles: ["admin", "owner", "manager"],
     icon: UserCog,
   },
   {
     href: "/admin/audit",
     label: "Audit log",
     sub: "Recent admin activity",
-    roles: ["admin", "manager"],
+    roles: ["admin", "owner", "manager"],
     icon: ScrollText,
   },
 ];
@@ -181,7 +181,7 @@ export function MobileTabBar({ profile }: { profile: Profile }) {
               <ChevronRight className="size-4 shrink-0 text-line-strong" />
             </Link>
 
-            {profile.role === "assistant" && (
+            {(profile.role === "assistant" || profile.role === "manager") && (
               <div className="mt-2 rounded-2xl border border-line bg-paper p-3">
                 <p className="mb-2 text-[12px] font-medium text-muted">Your status</p>
                 <AssistantStatusControl />

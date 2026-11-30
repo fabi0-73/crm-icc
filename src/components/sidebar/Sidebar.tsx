@@ -15,12 +15,13 @@ import { BellOff, CalendarDays, Pin, PinOff, Search } from "lucide-react";
 import { AssistantStatusControl } from "@/components/AssistantStatusControl";
 import { useRoomMuted } from "@/lib/mutes";
 import { OPEN_SEARCH_EVENT } from "@/components/GlobalSearch";
+import { hasAdminPowers } from "@/lib/roles";
 import type { MyRoom, Profile } from "@/lib/types";
 
 export const NAV: { href: string; label: string; roles: Profile["role"][] }[] = [
-  { href: "/agents", label: "Agents", roles: ["admin"] },
-  { href: "/admin/users", label: "Users", roles: ["admin", "manager"] },
-  { href: "/admin/audit", label: "Audit", roles: ["admin", "manager"] },
+  { href: "/agents", label: "Agents", roles: ["admin", "owner"] },
+  { href: "/admin/users", label: "Users", roles: ["admin", "owner", "manager"] },
+  { href: "/admin/audit", label: "Audit", roles: ["admin", "owner", "manager"] },
 ];
 
 function UnreadBadge({
@@ -156,7 +157,7 @@ export function Sidebar({ profile }: { profile: Profile }) {
   // Admins, managers AND assistants can create groups (and delete their own);
   // agents cannot start groups, only DM assistants.
   const canCreateGroup =
-    profile.role === "admin" ||
+    hasAdminPowers(profile.role) ||
     profile.role === "manager" ||
     profile.role === "assistant";
   const nav = NAV.filter((n) => n.roles.includes(profile.role));
@@ -270,7 +271,9 @@ export function Sidebar({ profile }: { profile: Profile }) {
             {publicDisplayName(profile)}
           </span>
         </Link>
-        {profile.role === "assistant" && <AssistantStatusControl compact />}
+        {(profile.role === "assistant" || profile.role === "manager") && (
+          <AssistantStatusControl compact />
+        )}
         <form action={signOut}>
           <button
             type="submit"

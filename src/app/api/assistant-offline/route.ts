@@ -1,18 +1,12 @@
-import { createClient } from "@/lib/supabase/server";
-
-/** Best-effort: last assistant tab closed → Off Work. */
+/**
+ * Intentionally a no-op.
+ *
+ * Older clients still POST here on pagehide / remount / deploy reload, which
+ * was forcing everyone back to Off Work and fighting Working/Break clicks.
+ * Status is only changed when the user picks it in the UI.
+ */
 export const dynamic = "force-dynamic";
 
 export async function POST() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return new Response("ok", { status: 200 });
-  await supabase.rpc("assistant_went_offline");
   return new Response("ok", { status: 200 });
-}
-
-export async function GET() {
-  return POST();
 }

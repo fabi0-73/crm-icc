@@ -55,21 +55,19 @@ export default async function AccountPage() {
             name={shown}
             initialUrl={profile.avatar_url ?? null}
           />
+          {(profile.role === "assistant" || profile.role === "manager") && (
+            <div className="mt-4 border-t border-line pt-4">
+              <h2 className="mb-1 text-[15px] font-semibold text-ink">
+                Your status
+              </h2>
+              <p className="mb-3 text-[13px] text-muted">
+                Working, Break, or Off Work. Minutes are tracked for Working
+                and Break only (not Off Work).
+              </p>
+              <AssistantStatusControl />
+            </div>
+          )}
         </div>
-
-
-        {profile.role === "assistant" && (
-          <div className="rounded-2xl border border-line bg-paper p-4 shadow-xs">
-            <h2 className="mb-1 text-[15px] font-semibold text-ink">
-              Your status
-            </h2>
-            <p className="mb-3 text-[13px] text-muted">
-              Working, Break, or Off Work. Managers and admins can see this,
-              including the minutes you spend Working and on Break.
-            </p>
-            <AssistantStatusControl />
-          </div>
-        )}
 
         <div className="rounded-2xl border border-line bg-paper p-4 shadow-xs">
           <h2 className="mb-1 text-[15px] font-semibold text-ink">

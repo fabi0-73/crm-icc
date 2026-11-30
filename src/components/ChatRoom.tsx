@@ -57,6 +57,7 @@ import { MessageActions } from "@/components/MessageActions";
 import { MessageStatus } from "@/components/MessageStatus";
 import { deliveryStatus } from "@/lib/receipts";
 import { matchesName, publicDisplayName } from "@/lib/display-name";
+import { hasAdminPowers } from "@/lib/roles";
 import { MuteToggle, PersonMuteButton } from "@/components/MuteToggle";
 import {
   StagedAttachments,
@@ -1173,7 +1174,7 @@ export function ChatRoom({
 
   /** Pinning is an admin/manager privilege; the RPC enforces it too. */
   const canPinMessages =
-    currentUserRole === "admin" || currentUserRole === "manager";
+    hasAdminPowers(currentUserRole) || currentUserRole === "manager";
   const appointmentCount =
     rooms.find((r) => r.room_id === roomId)?.appointment_count ?? null;
   /** Assistants, managers, and under agents book in their agent groups. */
@@ -1184,7 +1185,7 @@ export function ChatRoom({
       currentUserRole === "under_agent");
   const canOpenAppointments =
     roomType === "agent_workspace" &&
-    (currentUserRole === "admin" ||
+    (hasAdminPowers(currentUserRole) ||
       currentUserRole === "manager" ||
       currentUserRole === "assistant" ||
       currentUserRole === "agent" ||
@@ -1234,7 +1235,7 @@ export function ChatRoom({
       !msg.deleted_at &&
       msg.kind !== "system" &&
       (msg.sender_id === currentUserId ||
-        currentUserRole === "admin" ||
+        hasAdminPowers(currentUserRole) ||
         currentUserRole === "manager" ||
         myRole === "admin"),
     [currentUserId, currentUserRole, myRole],
@@ -2030,9 +2031,9 @@ export function ChatRoom({
                       member={m}
                       self={m.id === currentUserId}
                       showWorkStatus={
-                        (currentUserRole === "admin" ||
+                        (hasAdminPowers(currentUserRole) ||
                           currentUserRole === "manager") &&
-                        m.role === "assistant"
+                        (m.role === "assistant" || m.role === "manager")
                       }
                     />
                     {m.id !== currentUserId && (

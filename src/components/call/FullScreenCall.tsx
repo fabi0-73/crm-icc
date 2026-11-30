@@ -53,7 +53,7 @@ export function FullScreenCall() {
     setView,
     userRole,
   } = useCall();
-  const supervisor = userRole === "admin" || userRole === "manager";
+  const supervisor = userRole === "admin" || userRole === "owner" || userRole === "manager";
   const isGroup = Boolean(call?.group);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
