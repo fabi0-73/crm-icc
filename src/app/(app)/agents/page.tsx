@@ -43,7 +43,7 @@ export default async function AgentsPage() {
               </div>
               {countByAgent.has(a.id) && (
                 <span className="shrink-0 text-xs tabular-nums text-muted">
-                  {countByAgent.get(a.id)} appointments
+                  {countByAgent.get(a.id)} left this shift
                 </span>
               )}
             </Link>

@@ -20,6 +20,7 @@ import {
   ListOrdered,
   Paperclip,
   Pin,
+  Search,
   SendHorizontal,
   Underline,
   X,
@@ -77,6 +78,7 @@ import { GroupDetails } from "@/components/GroupDetails";
 import { MediaHistory } from "@/components/MediaHistory";
 import { PostCounts } from "@/components/PostCounts";
 import { AppointmentForm } from "@/components/AppointmentForm";
+import { RoomSearch } from "@/components/RoomSearch";
 import { ReportForm } from "@/components/ReportForm";
 import { ReportTotals } from "@/components/ReportTotals";
 import { MessageReactions } from "@/components/MessageReactions";
@@ -243,6 +245,8 @@ export function ChatRoom({
   const router = useRouter();
   const searchParams = useSearchParams();
   const [messages, setMessages] = useState<Message[]>(initialMessages);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const [members, setMembers] = useState<RoomMemberView[]>(initialMembers);
   const membersRef = useRef(members);
   membersRef.current = members;
@@ -426,6 +430,8 @@ export function ChatRoom({
   }, [supabase, roomId, roomType]);
 
   const [apptOpen, setApptOpen] = useState(false);
+  /** In-group search over this room's full message/appointment history. */
+  const [roomSearchOpen, setRoomSearchOpen] = useState(false);
   /** A form post being corrected through its form (0027). */
   const [formEdit, setFormEdit] = useState<{ kind: FormEvent; id: string } | null>(null);
   const [seenFor, setSeenFor] = useState<Message | null>(null);
@@ -744,6 +750,62 @@ export function ChatRoom({
       1600,
     );
   }, []);
+
+  /** Open a search (or deep-link) hit: keep loading earlier pages until the
+   *  message is in the stream, then scroll to it. Contiguous history stays
+   *  intact so day grouping and reply jumps still work. */
+  const revealMessage = useCallback(
+    async (id: string) => {
+      setError(null);
+      if (messagesRef.current.some((m) => m.id === id)) {
+        // Let the stream paint, then flash the bubble.
+        requestAnimationFrame(() => jumpToMessage(id));
+        return;
+      }
+
+      setOlder((o) => ({ ...o, loading: true }));
+      try {
+        for (let i = 0; i < 40; i++) {
+          if (messagesRef.current.some((m) => m.id === id)) break;
+          const first = messagesRef.current[0];
+          if (!first) break;
+          const page = await fetchMessagesBefore(
+            supabase,
+            roomId,
+            first.created_at,
+            PAGE_SIZE,
+          );
+          if (page.length === 0) {
+            setOlder({ has: false, loading: false });
+            break;
+          }
+          const seen = new Set(messagesRef.current.map((m) => m.id));
+          const prepend = page.filter((m) => !seen.has(m.id));
+          const next = [...prepend, ...messagesRef.current];
+          messagesRef.current = next;
+          setMessages(next);
+          setOlder({ has: page.length === PAGE_SIZE, loading: false });
+          if (page.some((m) => m.id === id)) break;
+          if (page.length < PAGE_SIZE) break;
+        }
+      } catch {
+        setOlder((o) => ({ ...o, loading: false }));
+      } finally {
+        setOlder((o) => ({ ...o, loading: false }));
+      }
+
+      // Two frames so the newly prepended bubbles mount before we query them.
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (messagesRef.current.some((m) => m.id === id)) {
+        jumpToMessage(id);
+      } else {
+        setError("Couldn't find that message in this chat's history.");
+      }
+    },
+    [jumpToMessage, roomId, supabase],
+  );
 
   const sign = useCallback<SignFn>(
     async (path) => {
@@ -1158,19 +1220,15 @@ export function ChatRoom({
       .sort((a, b) => (b.pinned_at ?? "").localeCompare(a.pinned_at ?? ""));
   }, [messages, remotePins]);
 
-  // Arriving from a search result: ?m=<id> asks us to reveal that message.
-  // It may be outside the loaded window, in which case jumpToMessage says so
-  // rather than failing silently.
+  // Arriving from a search result: ?m=<id> asks us to reveal that message,
+  // loading earlier pages when it sits outside the first window.
   const focusMessageId = searchParams.get("m");
   const focusedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!focusMessageId || focusedRef.current === focusMessageId) return;
-    if (!messages.some((m) => m.id === focusMessageId)) return;
     focusedRef.current = focusMessageId;
-    // Let the stream paint before scrolling to it.
-    const t = setTimeout(() => jumpToMessage(focusMessageId), 120);
-    return () => clearTimeout(t);
-  }, [focusMessageId, messages, jumpToMessage]);
+    void revealMessage(focusMessageId);
+  }, [focusMessageId, revealMessage]);
 
   /** Pinning is an admin/manager privilege; the RPC enforces it too. */
   const canPinMessages =
@@ -1318,6 +1376,17 @@ export function ChatRoom({
             roomName={roomName}
             refreshKey={lastCallEventId}
           />
+        )}
+        {roomType !== "dm" && (
+          <button
+            type="button"
+            onClick={() => setRoomSearchOpen(true)}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-mist active:bg-mist"
+            aria-label="Search this chat"
+            title="Search this chat"
+          >
+            <Search className="size-5" />
+          </button>
         )}
         {canOpenAppointments && (
           <Link
@@ -1942,6 +2011,14 @@ export function ChatRoom({
       </div>
       )}
 
+      {roomType !== "dm" && (
+        <RoomSearch
+          roomId={roomId}
+          open={roomSearchOpen}
+          onClose={() => setRoomSearchOpen(false)}
+          onOpenMessage={(messageId) => void revealMessage(messageId)}
+        />
+      )}
       {formEdit?.kind === "appointment" && (
         <AppointmentForm
           roomId={roomId}

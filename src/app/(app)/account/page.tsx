@@ -9,7 +9,9 @@ import { NotificationSettings } from "@/components/NotificationSettings";
 import { ProfilePictureForm } from "@/components/account/ProfilePictureForm";
 import { PublicNameForm } from "@/components/account/PublicNameForm";
 import { AssistantStatusControl } from "@/components/AssistantStatusControl";
+import { AssistantStatusBoard } from "@/components/AssistantStatusBoard";
 import { publicDisplayName } from "@/lib/display-name";
+import { InstalledAppVersion } from "@/components/account/InstalledAppVersion";
 
 /** Every role reaches this page — it is the only sign-out and
  *  password-change surface an agent has. */
@@ -65,6 +67,7 @@ export default async function AccountPage() {
                 and Break only (not Off Work).
               </p>
               <AssistantStatusControl />
+              <AssistantStatusBoard />
             </div>
           )}
         </div>
@@ -104,6 +107,8 @@ export default async function AccountPage() {
           </p>
           <ChangePasswordForm />
         </div>
+
+        <InstalledAppVersion />
 
         <NotificationSettings />
 

@@ -66,7 +66,13 @@ export function NotificationPrompt() {
   useEffect(() => {
     if (snoozed()) return;
 
-    // iOS in a browser tab: can't subscribe at all until installed.
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const standalone =
+      window.matchMedia?.("(display-mode: standalone)").matches === true ||
+      (navigator as unknown as { standalone?: boolean }).standalone === true;
+
+    // iOS in a Safari tab: Notification API is missing — show install steps.
+    // Never offer "Turn on" there; Apple only allows push from the Home Screen.
     if (!notificationsSupported()) {
       if (!iosNeedsInstall()) return;
       const t = setTimeout(() => {
@@ -79,8 +85,12 @@ export function NotificationPrompt() {
     // Already granted, or blocked (asking again can't help) — stay quiet.
     if (notificationPermission() !== "default") return;
 
+    // On iPhone/iPad, only ask once the app is opened from the Home Screen.
+    // Desktop/Android can still get the nudge in a normal browser tab.
+    if (isIos && !standalone) return;
+
     const t = setTimeout(() => {
-      setNeedsInstall(iosNeedsInstall());
+      setNeedsInstall(false);
       setOpen(true);
     }, DELAY_MS);
     return () => clearTimeout(t);
@@ -97,7 +107,25 @@ export function NotificationPrompt() {
       const granted = await ensureNotifyPermission();
       if (granted) {
         await registerServiceWorker();
-        await savePushSubscription();
+        // Force the new worker to activate so the iOS-safe push handler is live
+        // before we subscribe (old workers that skipped showNotification would
+        // keep revoking the subscription).
+        try {
+          const reg = await navigator.serviceWorker.getRegistration("/");
+          await reg?.update();
+          await navigator.serviceWorker.ready;
+        } catch {
+          /* best-effort */
+        }
+        const saved = await savePushSubscription();
+        if (!saved) {
+          // Permission alone is not enough on iPhone — without a stored
+          // subscription the server cannot reach this device.
+          window.alert(
+            "Notifications were allowed, but this device could not finish registering for push. Close the app fully, open it again from the Home Screen, and tap Enable once more.",
+          );
+          return;
+        }
       }
     } finally {
       setBusy(false);

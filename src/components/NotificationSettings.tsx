@@ -42,7 +42,6 @@ const ROWS: {
   },
 ];
 
-/** A small toggle switch styled to match the app's accent. */
 function Toggle({
   on,
   onChange,
@@ -74,28 +73,44 @@ function Toggle({
 
 type PermState = NotificationPermission | "unsupported";
 
-/** Row that requests/reports desktop + mobile pop-up permission. */
+function isAndroidAppShell(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as Window & {
+    iccAndroid?: unknown;
+    Capacitor?: { getPlatform?: () => string };
+  };
+  if (w.iccAndroid) return true;
+  if (w.Capacitor?.getPlatform?.() === "android") return true;
+  return /Android/i.test(navigator.userAgent) && Boolean(w.Capacitor);
+}
+
 function DesktopNotificationsRow() {
   const [perm, setPerm] = useState<PermState>("default");
   const [busy, setBusy] = useState(false);
+  const [androidApp, setAndroidApp] = useState(false);
 
   useEffect(() => {
+    setAndroidApp(isAndroidAppShell());
     if (!notificationsSupported()) {
       setPerm("unsupported");
       return;
     }
     setPerm(notificationPermission());
+    const t = window.setInterval(() => {
+      if (!notificationsSupported()) return;
+      setPerm(notificationPermission());
+    }, 1000);
+    return () => window.clearInterval(t);
   }, []);
 
   async function enable() {
     setBusy(true);
     try {
       const granted = await ensureNotifyPermission();
-      setPerm(notificationsSupported() ? notificationPermission() : "unsupported");
-      if (granted) {
-        // Register the SW (click routing + Web Push readiness), then subscribe
-        // this device and persist it server-side so closed-app pushes work.
-        // Both are no-ops if a VAPID key isn't configured, so this is safe.
+      setPerm(
+        notificationsSupported() ? notificationPermission() : "unsupported",
+      );
+      if (granted && !isAndroidAppShell()) {
         await registerServiceWorker();
         await savePushSubscription();
       }
@@ -113,9 +128,14 @@ function DesktopNotificationsRow() {
     );
   } else if (perm === "denied") {
     control = (
-      <span className="shrink-0 text-right text-[12px] font-medium text-muted">
-        Blocked
-      </span>
+      <button
+        type="button"
+        onClick={enable}
+        disabled={busy}
+        className="shrink-0 rounded-full bg-brand-600 px-3.5 py-1.5 text-[13px] font-medium text-white transition-colors hover:bg-brand-700 disabled:opacity-50"
+      >
+        {busy ? "Opening…" : "Enable"}
+      </button>
     );
   } else if (perm === "unsupported") {
     control = (
@@ -138,10 +158,14 @@ function DesktopNotificationsRow() {
 
   const hint =
     perm === "denied"
-      ? "Blocked for this site. Re-enable notifications in your browser's site settings, then reload."
+      ? androidApp
+        ? "Notifications are blocked. Tap Enable and allow them, or turn them on in Android Settings → Apps → ICC Desk."
+        : "Blocked for this site. Re-enable notifications in your browser's site settings, then reload."
       : perm === "unsupported"
         ? "This browser can't show pop-up notifications."
-        : "Pop up new messages and calls even when the app is in another tab or the background.";
+        : androidApp
+          ? "Alert for new messages and calls, including when ICC Desk is in the background."
+          : "Pop up new messages and calls even when the app is in another tab or the background.";
 
   return (
     <li className="flex items-center gap-3 py-3">
@@ -149,7 +173,9 @@ function DesktopNotificationsRow() {
         <MonitorSmartphone className="size-[18px]" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[14px] font-medium text-ink">Desktop notifications</p>
+        <p className="text-[14px] font-medium text-ink">
+          {androidApp ? "App notifications" : "Desktop notifications"}
+        </p>
         <p className="text-[12px] leading-snug text-muted">{hint}</p>
       </div>
       {control}

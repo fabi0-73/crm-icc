@@ -10,9 +10,11 @@ import { publicDisplayName } from "@/lib/display-name";
 import { PresenceDot } from "@/components/PresenceDot";
 import { NewGroupButton } from "@/components/NewGroupButton";
 import { NewDmButton } from "@/components/NewDmButton";
-import { HashIcon, SignOutIcon } from "@/components/icons";
+import { SignOutIcon } from "@/components/icons";
+import { roomEmoji } from "@/lib/room-emoji";
 import { BellOff, CalendarDays, Pin, PinOff, Search } from "lucide-react";
 import { AssistantStatusControl } from "@/components/AssistantStatusControl";
+import { AssistantStatusBoard } from "@/components/AssistantStatusBoard";
 import { useRoomMuted } from "@/lib/mutes";
 import { OPEN_SEARCH_EVENT } from "@/components/GlobalSearch";
 import { hasAdminPowers } from "@/lib/roles";
@@ -53,7 +55,7 @@ function RoomRow({ room, active }: { room: MyRoom; active: boolean }) {
   const { setPinned } = useRooms();
   const online = useIsOnline(room.dm_other_user_id);
   const muted = useRoomMuted(room.room_id);
-  const canPin = room.type === "group" || room.type === "agent_workspace";
+  const canPin = true; // personal pin: any chat or group
   const pinned = Boolean(room.pinned_at);
   // A muted chat still counts unread, just without drawing attention.
   const unread = room.unread_count > 0 && !muted;
@@ -87,7 +89,9 @@ function RoomRow({ room, active }: { room: MyRoom; active: boolean }) {
           className="!h-5 !w-5"
         />
       ) : (
-        <HashIcon className="shrink-0 opacity-70" />
+        <span aria-hidden className="w-5 shrink-0 text-center text-[14px] leading-none">
+          {roomEmoji(room)}
+        </span>
       )}
       <span className={`truncate ${unread && !active ? "font-semibold text-white" : ""}`}>
         {room.display_name}
@@ -96,8 +100,8 @@ function RoomRow({ room, active }: { room: MyRoom; active: boolean }) {
         {canPin && (
           <button
             type="button"
-            title={pinned ? "Unpin group" : "Pin group"}
-            aria-label={pinned ? "Unpin group" : "Pin group"}
+            title={pinned ? "Unpin chat" : "Pin chat"}
+            aria-label={pinned ? "Unpin chat" : "Pin chat"}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -118,7 +122,7 @@ function RoomRow({ room, active }: { room: MyRoom; active: boolean }) {
         {room.appointment_count != null && (
           <span
             className="flex items-center gap-0.5 text-[11px] tabular-nums opacity-70"
-            title={`${room.appointment_count} appointments`}
+            title={`${room.appointment_count} left this shift (noon–noon)`}
           >
             <CalendarDays className="size-3" aria-hidden />
             {room.appointment_count}
@@ -193,6 +197,7 @@ export function Sidebar({ profile }: { profile: Profile }) {
             ⌘K
           </span>
         </button>
+        <AssistantStatusBoard dark />
         {nav.length > 0 && (
           <nav className="mt-3 space-y-0.5">
             {nav.map((l) => {

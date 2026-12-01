@@ -82,28 +82,43 @@ export function UpdateWatcher() {
 
   useEffect(() => {
     if (!stale || busy) return;
-    const reloadIfUnseen = () => {
-      if (document.visibilityState !== "hidden" || hasUnsentInput()) return;
+    const inElectron = /Electron/i.test(navigator.userAgent);
+    const reloadNow = () => {
+      if (hasUnsentInput()) return;
       const target = newest.current;
       if (!target) return;
-      // One automatic reload per tab per build. Without this, anything that
-      // makes `stale` wrong reloads the tab on every single tab switch.
       try {
         if (sessionStorage.getItem(RELOADED_FOR_KEY) === target) return;
         sessionStorage.setItem(RELOADED_FOR_KEY, target);
       } catch {
-        // Can't remember having done it, so don't risk doing it repeatedly.
-        // The banner still offers the reload.
         return;
       }
       window.location.reload();
+    };
+    // Desktop app: apply web updates quietly in the background (no banner).
+    if (inElectron) {
+      if (document.visibilityState === "hidden") reloadNow();
+      else {
+        const t = window.setTimeout(reloadNow, 1500);
+        return () => window.clearTimeout(t);
+      }
+      const onVisible = () => {
+        if (document.visibilityState === "hidden") reloadNow();
+      };
+      document.addEventListener("visibilitychange", onVisible);
+      return () => document.removeEventListener("visibilitychange", onVisible);
+    }
+    const reloadIfUnseen = () => {
+      if (document.visibilityState !== "hidden" || hasUnsentInput()) return;
+      reloadNow();
     };
     reloadIfUnseen();
     document.addEventListener("visibilitychange", reloadIfUnseen);
     return () => document.removeEventListener("visibilitychange", reloadIfUnseen);
   }, [stale, busy]);
 
-  if (!stale) return null;
+  // Electron never shows the manual Reload banner — updates apply themselves.
+  if (!stale || /Electron/i.test(navigator.userAgent)) return null;
   return (
     <div
       role="status"

@@ -244,10 +244,24 @@ async function onMessage(
   // must not push.
   if (msg.kind !== "text" && msg.kind !== "file") return;
 
-  const { data: members } = await supabase
-    .from("room_members")
-    .select("user_id")
-    .eq("room_id", msg.room_id);
+  // Fetch membership + display fields together so the push leaves as soon as
+  // possible after the INSERT (no sequential round-trips).
+  const [{ data: members }, { data: sender }, { data: room }] = await Promise.all([
+    supabase
+      .from("room_members")
+      .select("user_id")
+      .eq("room_id", msg.room_id),
+    supabase
+      .from("profiles")
+      .select("full_name, public_name")
+      .eq("id", msg.sender_id)
+      .maybeSingle(),
+    supabase
+      .from("rooms")
+      .select("name, type, own_messages_only")
+      .eq("id", msg.room_id)
+      .maybeSingle(),
+  ]);
 
   const everyone = (members ?? [])
     .map((m: { user_id: string }) => m.user_id)
@@ -266,19 +280,6 @@ async function onMessage(
   );
   const recipients = everyone.filter((id: string) => !muted.has(id));
   if (recipients.length === 0) return;
-
-  const [{ data: sender }, { data: room }] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select("full_name, public_name")
-      .eq("id", msg.sender_id)
-      .maybeSingle(),
-    supabase
-      .from("rooms")
-      .select("name, type, own_messages_only")
-      .eq("id", msg.room_id)
-      .maybeSingle(),
-  ]);
 
   const senderProfile = sender as {
     full_name: string;
@@ -394,9 +395,16 @@ async function sendToUsers(
       // tries for a message; anything else is final.
       for (let attempt = 0; ; attempt++) {
         try {
+          // TTL + urgency matter for Apple Web Push; without them iOS can
+          // drop or delay delivery even when the endpoint returns 201.
           await webpush.sendNotification(
             { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
             body,
+            {
+              TTL: payload.type === "call" ? 60 : 86400,
+              urgency: "high",
+              headers: payload.tag ? { Topic: String(payload.tag).slice(0, 32) } : undefined,
+            },
           );
           if (attempt > 0) console.warn(`[push] sent on retry ${attempt}`);
           return;
@@ -417,7 +425,7 @@ async function sendToUsers(
             console.warn("[push] send failed:", code ?? (err as Error)?.message);
             return;
           }
-          await new Promise((r) => setTimeout(r, attempt === 0 ? 1_000 : 4_000));
+          await new Promise((r) => setTimeout(r, attempt === 0 ? 200 : 800));
         }
       }
     }),

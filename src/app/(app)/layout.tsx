@@ -10,6 +10,8 @@ import { KeyboardInsets } from "@/components/mobile/KeyboardInsets";
 import { PushRegistrar } from "@/components/PushRegistrar";
 import { NotificationPrompt } from "@/components/NotificationPrompt";
 import { UpdateWatcher } from "@/components/UpdateWatcher";
+import { DesktopUpdatePrompt } from "@/components/DesktopUpdatePrompt";
+import { ShellVersionCapture } from "@/components/account/ShellVersionCapture";
 import { requireProfile } from "@/lib/auth";
 import { publicDisplayName } from "@/lib/display-name";
 import { sitePath } from "@/lib/site-url";
@@ -56,6 +58,8 @@ export default async function AppLayout({
           <PushRegistrar />
           <NotificationPrompt />
           <UpdateWatcher />
+          <ShellVersionCapture />
+          <DesktopUpdatePrompt />
           <DialerIdleReporter />
           <SidebarShell
             profile={profile}

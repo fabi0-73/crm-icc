@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Hash, MessageSquareText, Search, UserRound } from "lucide-react";
+import { MessageSquareText, Search, UserRound } from "lucide-react";
+import { roomEmoji } from "@/lib/room-emoji";
 import { Modal } from "@/components/Modal";
 import { Input } from "@/components/uikit/input";
 import { Avatar } from "@/components/Avatar";
-import { publicDisplayName } from "@/lib/display-name";
+import { agentPersonName, publicDisplayName } from "@/lib/display-name";
 import { createClient } from "@/lib/supabase/client";
 import { useRooms } from "@/components/rooms/RoomsProvider";
 import { openDm } from "@/app/actions/rooms";
@@ -16,7 +17,7 @@ import type { MyRoom, Profile } from "@/lib/types";
 export const OPEN_SEARCH_EVENT = "icc-open-search";
 
 const DEBOUNCE_MS = 250;
-const MAX_MESSAGES = 20;
+const MAX_MESSAGES = 50;
 const MAX_PEOPLE = 8;
 const MAX_ROOMS = 8;
 
@@ -61,13 +62,8 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * App-wide search over conversations, people and message history.
- *
- * Runs entirely as the signed-in user through RLS: message matches are
- * constrained by the messages_select policy (membership + each member's
- * history cutoff + the admin override), and the people list reuses the same
- * pairing rules as starting a DM. So there is no permission logic here to get
- * wrong — the database decides what can match.
+ * App-wide search over conversations, people and full message history
+ * (including appointment posts that contain client / phone / policy text).
  */
 export function GlobalSearch() {
   const supabase = useMemo(() => createClient(), []);
@@ -81,7 +77,6 @@ export function GlobalSearch() {
   const [messages, setMessages] = useState<MessageHit[]>([]);
   const runId = useRef(0);
 
-  // Ctrl/Cmd+K, plus any button that dispatches OPEN_SEARCH_EVENT.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -100,8 +95,6 @@ export function GlobalSearch() {
 
   const term = query.trim();
 
-  // Conversations come from the live room list already in memory — no query,
-  // so they filter instantly as you type.
   const roomHits: MyRoom[] = useMemo(() => {
     if (!term) return [];
     const q = term.toLowerCase();
@@ -125,26 +118,25 @@ export function GlobalSearch() {
           .select("role")
           .eq("id", user.id)
           .maybeSingle<{ role: Profile["role"] }>();
-        // Same pairing rules as starting a DM, so search can never surface
-        // someone this person isn't allowed to message.
         const allowed: Profile["role"][] =
           me?.role === "agent"
             ? ["admin", "owner", "manager"]
-            : ["admin", "owner", "manager", "assistant"];
+            : ["admin", "owner", "manager", "assistant", "agent", "under_agent"];
 
-        // Either name matches. Quoted so commas or brackets in what was
-        // typed can't break PostgREST's or() syntax.
         const pattern = `"%${q.replace(/["\\]/g, "\\$&")}%"`;
-        const [peopleRes, msgRes] = await Promise.all([
+        const [peopleRes, msgRes, apptRes] = await Promise.all([
           supabase
             .from("profiles")
-            .select("id, full_name, public_name, role")
+            .select("id, full_name, public_name, role, phone")
             .eq("is_active", true)
             .in("role", allowed)
             .neq("id", user.id)
-            .or(`full_name.ilike.${pattern},public_name.ilike.${pattern}`)
+            .or(
+              `full_name.ilike.${pattern},public_name.ilike.${pattern},phone.ilike.${pattern}`,
+            )
             .order("full_name")
             .limit(MAX_PEOPLE),
+          // Full history via RLS — not limited to messages already on screen.
           supabase
             .from("messages")
             .select("id, room_id, sender_id, body, created_at")
@@ -153,10 +145,21 @@ export function GlobalSearch() {
             .ilike("body", `%${q}%`)
             .order("created_at", { ascending: false })
             .limit(MAX_MESSAGES),
+          // Appointment rows (client / phone / policy) → linked chat messages.
+          supabase.rpc("search_appointments_for_desk", {
+            p_query: q,
+            p_limit: MAX_MESSAGES,
+          }),
         ]);
-        if (runId.current !== mine) return; // a newer keystroke won
+        if (runId.current !== mine) return;
 
-        setPeople((peopleRes.data ?? []) as PersonHit[]);
+        setPeople(
+          ((peopleRes.data ?? []) as PersonHit[]).map((p) =>
+            p.role === "agent"
+              ? { ...p, full_name: agentPersonName(p.full_name) }
+              : p,
+          ),
+        );
 
         const rawMsgs = (msgRes.data ?? []) as {
           id: string;
@@ -166,26 +169,54 @@ export function GlobalSearch() {
           created_at: string;
         }[];
 
-        // Two FKs from messages to profiles (sender_id and pinned_by) make
-        // PostgREST embedding ambiguous, so names are resolved separately.
-        const senderIds = [...new Set(rawMsgs.map((m) => m.sender_id).filter(Boolean))] as string[];
-        const roomIds = [...new Set(rawMsgs.map((m) => m.room_id))];
+        const apptHits = (
+          (apptRes.data ?? []) as {
+            message_id: string;
+            room_id: string;
+            sender_id: string | null;
+            body: string;
+            created_at: string;
+          }[]
+        ).map((a) => ({
+          id: a.message_id,
+          room_id: a.room_id,
+          sender_id: a.sender_id,
+          body: a.body,
+          created_at: a.created_at,
+        }));
+
+        // Merge message + appointment hits by message id (newest first).
+        const byId = new Map<string, (typeof rawMsgs)[number]>();
+        for (const m of [...rawMsgs, ...apptHits]) {
+          if (!byId.has(m.id)) byId.set(m.id, m);
+        }
+        const merged = [...byId.values()]
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .slice(0, MAX_MESSAGES);
+
+        const senderIds = [
+          ...new Set(merged.map((m) => m.sender_id).filter(Boolean)),
+        ] as string[];
+        const roomIds = [...new Set(merged.map((m) => m.room_id))];
         const [sendersRes, roomsRes] = await Promise.all([
           senderIds.length
             ? supabase
                 .from("profiles")
-                .select("id, full_name, public_name")
+                .select("id, full_name, public_name, role")
                 .in("id", senderIds)
             : Promise.resolve({
                 data: [] as {
                   id: string;
                   full_name: string;
                   public_name: string | null;
+                  role: string;
                 }[],
               }),
           roomIds.length
             ? supabase.from("rooms").select("id, name, type").in("id", roomIds)
-            : Promise.resolve({ data: [] as { id: string; name: string; type: string }[] }),
+            : Promise.resolve({
+                data: [] as { id: string; name: string; type: string }[],
+              }),
         ]);
         if (runId.current !== mine) return;
 
@@ -195,21 +226,19 @@ export function GlobalSearch() {
               id: string;
               full_name: string;
               public_name: string | null;
+              role: string;
             }[]
           ).map((p) => [p.id, publicDisplayName(p)]),
         );
         const roomById = new Map(
-          ((roomsRes.data ?? []) as { id: string; name: string; type: string }[]).map((r) => [
-            r.id,
-            r,
-          ]),
+          ((roomsRes.data ?? []) as { id: string; name: string; type: string }[]).map(
+            (r) => [r.id, r],
+          ),
         );
-        // The live room list knows a DM's display name (the other person);
-        // rooms.name is empty for DMs.
         const liveLabel = new Map(rooms.map((r) => [r.room_id, r.display_name]));
 
         setMessages(
-          rawMsgs.map((m) => {
+          merged.map((m) => {
             const room = roomById.get(m.room_id);
             const label =
               liveLabel.get(m.room_id) ??
@@ -219,7 +248,9 @@ export function GlobalSearch() {
               id: m.id,
               roomId: m.room_id,
               roomLabel: label,
-              senderName: m.sender_id ? (nameById.get(m.sender_id) ?? "Member") : "System",
+              senderName: m.sender_id
+                ? (nameById.get(m.sender_id) ?? "Member")
+                : "System",
               body: m.body,
               createdAt: m.created_at,
             };
@@ -259,11 +290,7 @@ export function GlobalSearch() {
     setBusy(true);
     const res = await openDm(id);
     setBusy(false);
-    if (res.roomId) {
-      go(`/rooms/${res.roomId}`);
-    }
-    // If it's refused, the pairing rules said no — leave the palette open
-    // rather than navigating nowhere.
+    if (res.roomId) go(`/rooms/${res.roomId}`);
   }
 
   const nothing =
@@ -281,7 +308,7 @@ export function GlobalSearch() {
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search messages, people and conversations"
+          placeholder="Client name, phone, policy #, or message"
           aria-label="Search"
           autoFocus
           className="h-10 rounded-full border-line/80 bg-paper pl-9 text-[14px]"
@@ -291,7 +318,8 @@ export function GlobalSearch() {
       <div className="-mx-2 mt-1 max-h-[60vh] overflow-y-auto">
         {term.length < 2 ? (
           <p className="px-3 py-8 text-center text-[13px] text-muted">
-            Type at least two characters. Tip: ⌘K / Ctrl+K opens this anywhere.
+            Search every chat for a client name, phone, or policy number.
+            Tip: ⌘K / Ctrl+K.
           </p>
         ) : (
           <>
@@ -312,8 +340,11 @@ export function GlobalSearch() {
                         userId={r.dm_other_user_id}
                       />
                     ) : (
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">
-                        <Hash className="size-4" />
+                      <span
+                        aria-hidden
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-[17px] dark:bg-brand-900/40"
+                      >
+                        {roomEmoji(r)}
                       </span>
                     )}
                     <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">
@@ -367,15 +398,14 @@ export function GlobalSearch() {
                       <span className="min-w-0 flex-1">
                         <span className="flex items-baseline justify-between gap-2">
                           <span className="truncate text-[13px] font-medium text-ink">
-                            {m.senderName}
-                            <span className="font-normal text-muted"> · {m.roomLabel}</span>
+                            {m.roomLabel}
                           </span>
                           <span className="shrink-0 text-[11px] text-muted">
                             {formatWhen(m.createdAt)}
                           </span>
                         </span>
-                        <span className="mt-0.5 block truncate text-[13px] text-muted">
-                          {ex.before}
+                        <span className="mt-0.5 block truncate text-[12px] text-muted">
+                          {m.senderName}: {ex.before}
                           <mark className="rounded bg-amber-200/80 px-0.5 text-ink">
                             {ex.hit}
                           </mark>
@@ -389,7 +419,9 @@ export function GlobalSearch() {
             )}
 
             {busy && (
-              <p className="px-3 py-4 text-center text-[12px] text-muted">Searching…</p>
+              <p className="px-3 py-4 text-center text-[12px] text-muted">
+                Searching…
+              </p>
             )}
             {nothing && (
               <div className="px-3 py-8 text-center">

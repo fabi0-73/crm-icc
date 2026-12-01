@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { BellOff, CalendarDays, Hash, MessagesSquare, Pin, PinOff, Search, Telescope } from "lucide-react";
+import { BellOff, CalendarDays, MessagesSquare, Pin, PinOff, Search, Telescope } from "lucide-react";
+import { roomEmoji } from "@/lib/room-emoji";
 import { OPEN_SEARCH_EVENT } from "@/components/GlobalSearch";
 import { useRooms } from "@/components/rooms/RoomsProvider";
 import { useIsOnline } from "@/components/presence/PresenceProvider";
@@ -53,7 +54,7 @@ function ChatRow({ room }: { room: MyRoom }) {
   const online = useIsOnline(room.dm_other_user_id);
   const unread = room.unread_count > 0;
   const muted = useRoomMuted(room.room_id);
-  const canPin = room.type === "group" || room.type === "agent_workspace";
+  const canPin = true;
   const pinned = Boolean(room.pinned_at);
 
   return (
@@ -80,8 +81,11 @@ function ChatRow({ room }: { room: MyRoom }) {
           className="ring-1 ring-black/5"
         />
       ) : (
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-brand-200/60 dark:bg-brand-950 dark:text-brand-300 dark:ring-brand-800">
-          <Hash className="size-5" strokeWidth={2.2} />
+        <span
+          aria-hidden
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-[22px] ring-1 ring-brand-200/60 dark:bg-brand-950 dark:ring-brand-800"
+        >
+          {roomEmoji(room)}
         </span>
       )}
 
@@ -145,7 +149,7 @@ function ChatRow({ room }: { room: MyRoom }) {
           {room.appointment_count != null && (
             <span
               className="flex shrink-0 items-center gap-0.5 text-[12px] tabular-nums text-muted"
-              title={`${room.appointment_count} appointments`}
+              title={`${room.appointment_count} left this shift (noon–noon)`}
             >
               <CalendarDays className="size-3.5" aria-hidden />
               {room.appointment_count}

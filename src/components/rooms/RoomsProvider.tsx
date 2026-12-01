@@ -218,15 +218,18 @@ export function RoomsProvider({
             const room = prev_find(msg.room_id);
             const preview =
               msg.kind === "file" ? "Sent an attachment" : msg.body.slice(0, 140);
-            // Desktop/mobile pop-up: notify() only fires when the app is
-            // not the focused surface, so it covers another tab, another
-            // section, or a backgrounded PWA. No-ops without permission.
-            notify({
-              title: room?.display_name || "New message",
-              body: preview,
-              tag: `room:${msg.room_id}`,
-              url: `/rooms/${msg.room_id}`,
-            });
+            // Foreground OS toast while the page is visible (including other
+            // rooms in the open app). When the tab/PWA is hidden or closed,
+            // Web Push + the service worker deliver the alert instead — that
+            // avoids duplicate toasts on desktop.
+            if (document.visibilityState === "visible") {
+              notify({
+                title: room?.display_name || "New message",
+                body: preview,
+                tag: `room-${msg.room_id}`,
+                url: `/rooms/${msg.room_id}`,
+              });
+            }
           }
         }
         setRooms((prev) => {
@@ -243,11 +246,11 @@ export function RoomsProvider({
           if (room.room_id !== activeRef.current) {
             room.unread_count += 1;
           }
+          // Today-left badge comes from the server; don't invent a total.
           if (
-            room.appointment_count != null &&
             (msg.metadata as { event?: string } | null)?.event === "appointment"
           ) {
-            room.appointment_count += 1;
+            void refetch();
           }
           room.last_message_at = msg.created_at;
           room.last_message_body = msg.body.slice(0, 140);

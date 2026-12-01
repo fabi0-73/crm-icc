@@ -1,16 +1,16 @@
 /*
  * ICC Desk service worker — PWA shell + Web Push.
  *
- * - Precaches the offline page only (not manifest/icons — packagers need those live).
- * - Navigations: network-first, fall back to /offline.html.
- * - API / auth / realtime traffic: network-only (never cached).
- * - push + notificationclick: closed-app notification behavior.
+ * Critical for iOS: EVERY push event MUST call showNotification().
+ * Returning early when a window is focused counts as a "silent push";
+ * after a few of those, WebKit revokes the subscription and the iPhone
+ * stops receiving alerts entirely.
  */
 
-const CACHE_VERSION = "icc-desk-pwa-v3";
+const CACHE_VERSION = "icc-desk-pwa-v5";
 const PRECACHE = ["/offline.html"];
 
-/** How long a call notification may sit on a closed device before it expires. */
+/** How long a call notification may sit before we clear it. */
 const CALL_NOTIFICATION_TTL_MS = 65000;
 
 function shouldBypassCache(url) {
@@ -21,9 +21,16 @@ function shouldBypassCache(url) {
   if (path.startsWith("/lk/")) return true;
   if (path.startsWith("/auth/")) return true;
   if (path.startsWith("/_next/")) return true;
-  // Never intercept manifest/icons — Windows/PWABuilder packaging must see live files.
   if (path === "/manifest.webmanifest" || path.startsWith("/icons/")) return true;
   return false;
+}
+
+function absoluteUrl(pathOrUrl) {
+  try {
+    return new URL(pathOrUrl || "/", self.location.origin).href;
+  } catch (_) {
+    return self.location.origin + "/";
+  }
 }
 
 self.addEventListener("install", (event) => {
@@ -84,47 +91,68 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  let data = {};
-  if (event.data) {
-    try {
-      data = event.data.json();
-    } catch (_) {
+  event.waitUntil(
+    (async () => {
+      let data = {};
       try {
-        data = { body: event.data.text() };
+        if (event.data) {
+          try {
+            data = event.data.json();
+          } catch (_) {
+            data = { body: event.data.text() };
+          }
+        }
       } catch (_) {
         data = {};
       }
-    }
-  }
 
-  const isCall = Boolean(data && data.type === "call");
-  const title = (data && data.title) || "ICC Desk";
-  const tag =
-    (data && data.tag ? String(data.tag) : null) ||
-    (isCall ? "call" : undefined);
-  const options = {
-    body: data && data.body ? String(data.body) : undefined,
-    tag: tag,
-    icon: "/icons/icon-192.png",
-    badge: "/icons/icon-96.png",
-    renotify: isCall,
-    requireInteraction: isCall,
-    vibrate: isCall ? [600, 250, 600, 250, 600] : undefined,
-    data: { url: (data && data.url) || "/", type: isCall ? "call" : "message" },
-  };
+      const isCall = Boolean(data && data.type === "call");
+      const title = (data && data.title) || "ICC Desk";
+      const body =
+        data && data.body
+          ? String(data.body)
+          : "New activity in ICC Desk";
+      const tag =
+        (data && data.tag ? String(data.tag) : null) ||
+        (isCall ? "call" : "icc-desk");
+      const url = absoluteUrl((data && data.url) || "/rooms");
 
-  event.waitUntil(
-    (async () => {
+      const options = {
+        body,
+        tag,
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-96.png",
+        renotify: true,
+        requireInteraction: isCall,
+        vibrate: isCall ? [600, 250, 600, 250, 600] : [100, 50, 100],
+        data: { url, type: isCall ? "call" : "message" },
+      };
+
+      // Tell open pages to refresh UI — but NEVER skip showNotification.
       try {
         const windows = await self.clients.matchAll({
           type: "window",
           includeUncontrolled: true,
         });
-        if (windows.length > 0) return;
+        for (const client of windows) {
+          try {
+            client.postMessage({
+              type: "icc-push",
+              title,
+              body,
+              url,
+              tag,
+              call: isCall,
+            });
+          } catch (_) {
+            /* ignore */
+          }
+        }
       } catch (_) {
-        /* fall through and show */
+        /* ignore */
       }
 
+      // Required on every path for iOS / Safari Web Push.
       await self.registration.showNotification(title, options);
 
       if (isCall) {
@@ -132,7 +160,7 @@ self.addEventListener("push", (event) => {
           setTimeout(resolve, CALL_NOTIFICATION_TTL_MS),
         );
         try {
-          const open = await self.registration.getNotifications({ tag: tag });
+          const open = await self.registration.getNotifications({ tag });
           open.forEach((n) => n.close());
         } catch (_) {
           /* ignore */
@@ -145,39 +173,68 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
-  const targetUrl =
-    (event.notification.data && event.notification.data.url) || "/";
+  const targetUrl = absoluteUrl(
+    (event.notification.data && event.notification.data.url) || "/rooms",
+  );
 
   event.waitUntil(
-    self.clients
-      .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clientList) => {
-        for (const client of clientList) {
-          try {
-            const url = new URL(client.url);
-            const path = url.pathname + url.search;
-            if (path === targetUrl || client.url === targetUrl) {
-              return client.focus();
-            }
-          } catch (_) {
-            /* ignore malformed client URLs */
+    (async () => {
+      const clientList = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+
+      for (const client of clientList) {
+        try {
+          const url = new URL(client.url);
+          const path = url.pathname + url.search;
+          const target = new URL(targetUrl);
+          const targetPath = target.pathname + target.search;
+          if (path === targetPath || client.url === targetUrl) {
+            await client.focus();
+            return;
           }
+        } catch (_) {
+          /* ignore */
         }
-        if (clientList.length > 0) {
-          const client = clientList[0];
+      }
+
+      if (clientList.length > 0) {
+        const client = clientList[0];
+        try {
+          await client.focus();
           if ("navigate" in client && typeof client.navigate === "function") {
-            return client.focus().then((focused) =>
-              focused && "navigate" in focused
-                ? focused.navigate(targetUrl)
-                : focused,
-            );
+            await client.navigate(targetUrl);
+            return;
           }
-          return client.focus();
+        } catch (_) {
+          /* fall through */
         }
-        if (self.clients.openWindow) {
-          return self.clients.openWindow(targetUrl);
+      }
+
+      if (self.clients.openWindow) {
+        await self.clients.openWindow(targetUrl);
+      }
+    })(),
+  );
+});
+
+// Some browsers fire this when the push endpoint rotates. iOS often does not,
+// but handling it is harmless and helps Android/desktop keep working.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const windows = await self.clients.matchAll({
+          type: "window",
+          includeUncontrolled: true,
+        });
+        for (const client of windows) {
+          client.postMessage({ type: "icc-pushsubscriptionchange" });
         }
-        return undefined;
-      }),
+      } catch (_) {
+        /* ignore */
+      }
+    })(),
   );
 });

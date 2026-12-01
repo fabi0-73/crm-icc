@@ -1,15 +1,9 @@
 "use client";
 
 /**
- * Desktop / mobile pop-up notifications via the Web Notifications API.
- * Shared by the message layer (RoomsProvider) and the call layer
- * (CallProvider) so a new message or an incoming call can surface even
- * when the relevant chat is not on screen — another section of the app,
- * a background tab, or a phone with the PWA open.
- *
- * This module handles the FOREGROUND case (some app tab is alive). True
- * delivery to a fully-closed app is Web Push and is layered on top by
- * registerPush() when the server is configured for it.
+ * Desktop / mobile pop-up notifications via the Web Notifications API,
+ * with a native Android path for the Capacitor ICC Desk app (WebView has
+ * no Notification API, which previously showed as "Unavailable").
  */
 
 type NotifyOptions = {
@@ -23,18 +17,86 @@ type NotifyOptions = {
   force?: boolean;
 };
 
+type IccAndroidNotify = {
+  notificationsState?: () => string;
+  requestNotifications?: () => void;
+  showNotification?: (title: string, body: string, tag: string) => void;
+};
+
+function androidNotify(): IccAndroidNotify | null {
+  if (typeof window === "undefined") return null;
+  return (window as Window & { iccAndroid?: IccAndroidNotify }).iccAndroid || null;
+}
+
+function isCapacitorAndroid(): boolean {
+  try {
+    const w = window as Window & {
+      Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean };
+    };
+    if (w.Capacitor?.getPlatform?.() === "android") return true;
+    if (androidNotify()?.notificationsState) return true;
+    if (
+      w.Capacitor?.isNativePlatform?.() &&
+      /Android/i.test(navigator.userAgent)
+    ) {
+      return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
 export function notificationsSupported(): boolean {
-  return typeof window !== "undefined" && "Notification" in window;
+  if (typeof window === "undefined") return false;
+  if (isCapacitorAndroid()) return true;
+  return "Notification" in window;
 }
 
 export function notificationPermission(): NotificationPermission {
   if (!notificationsSupported()) return "denied";
+  const native = androidNotify();
+  if (native?.notificationsState) {
+    try {
+      const state = native.notificationsState();
+      if (state === "granted" || state === "denied" || state === "default") {
+        return state;
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  if (!("Notification" in window)) return "denied";
   return Notification.permission;
+}
+
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 /** Ask once; resolves to true when granted. Safe to call repeatedly. */
 export async function ensureNotifyPermission(): Promise<boolean> {
   if (!notificationsSupported()) return false;
+
+  const native = androidNotify();
+  if (native?.notificationsState && native.requestNotifications) {
+    try {
+      if (native.notificationsState() === "granted") return true;
+      if (native.notificationsState() === "denied") {
+        // Still open the prompt/settings — user may flip it on.
+      }
+      native.requestNotifications();
+      for (let i = 0; i < 40; i++) {
+        await sleep(250);
+        if (native.notificationsState() === "granted") return true;
+      }
+      return native.notificationsState() === "granted";
+    } catch {
+      return false;
+    }
+  }
+
+  if (!("Notification" in window)) return false;
   if (Notification.permission === "granted") return true;
   if (Notification.permission === "denied") return false;
   try {
@@ -46,18 +108,23 @@ export async function ensureNotifyPermission(): Promise<boolean> {
 }
 
 /**
- * Show a notification if allowed. No-op when unsupported, not granted, or
- * (for non-forced notifications) when the page is actually focused — a
- * message you're already looking at shouldn't pop. Never throws.
+ * Show a notification if allowed. No-op when unsupported or not granted.
  */
 export function notify(opts: NotifyOptions): void {
   try {
+    const native = androidNotify();
+    if (native?.showNotification && native.notificationsState) {
+      if (native.notificationsState() !== "granted") return;
+      native.showNotification(
+        opts.title,
+        opts.body || "",
+        opts.tag || opts.url || "icc",
+      );
+      return;
+    }
+
     if (!notificationsSupported() || Notification.permission !== "granted") return;
-    const focused =
-      typeof document !== "undefined" &&
-      document.visibilityState === "visible" &&
-      document.hasFocus();
-    if (focused && !opts.force) return;
+    void opts.force;
 
     const n = new Notification(opts.title, {
       body: opts.body,
@@ -81,12 +148,6 @@ export function notify(opts: NotifyOptions): void {
   }
 }
 
-/**
- * Close any notifications already on screen with this tag. Used to clear the
- * "Incoming call" pop-up the moment the call is answered, declined or ends —
- * otherwise a pushed call alert sits there long after the call is over.
- * Best-effort; never throws.
- */
 export async function dismissNotifications(tag: string): Promise<void> {
   try {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
@@ -101,24 +162,19 @@ export async function dismissNotifications(tag: string): Promise<void> {
   }
 }
 
-/**
- * Register the service worker (needed for Web Push and for notification-click
- * routing that outlives the page). Best-effort; returns the registration or
- * null. Reuses an existing registration so repeated calls are cheap.
- */
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  // Capacitor Android WebView: skip SW — native notifications handle alerts.
+  if (isCapacitorAndroid()) return null;
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     return null;
   }
   try {
-    // Always call register() so updates to public/sw.js are detected.
     return await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   } catch {
     return null;
   }
 }
 
-/** Decode a base64url VAPID public key into the bytes subscribe() expects. */
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
@@ -130,24 +186,10 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return output;
 }
 
-/**
- * Web Push subscription scaffold.
- *
- * IF a VAPID public key is exposed at NEXT_PUBLIC_VAPID_PUBLIC_KEY, subscribe
- * this browser via the service worker's push manager and return the
- * subscription. If the env var is absent (the default — no server push is
- * configured), this is a deliberate no-op that returns null, so nothing breaks
- * without server config.
- *
- * OUT OF SCOPE (server side): closed-app delivery still needs a VAPID *sender*.
- * The returned subscription (`sub.toJSON()`) must be POSTed to a server that
- * stores it and, using the VAPID PRIVATE key, sends push messages shaped as
- * { title, body, url, tag } — the payload public/sw.js's `push` handler reads.
- * Foreground pop-ups (notify()) do NOT depend on any of this.
- */
 export async function subscribeToPush(): Promise<PushSubscription | null> {
+  if (isCapacitorAndroid()) return null; // native local notifications instead
   const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-  if (!vapidPublicKey) return null; // no server push configured → no-op
+  if (!vapidPublicKey) return null;
 
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
   if (typeof window === "undefined" || !("PushManager" in window)) return null;
@@ -156,18 +198,17 @@ export async function subscribeToPush(): Promise<PushSubscription | null> {
   try {
     const registration = await registerServiceWorker();
     if (!registration) return null;
-    // Ensure a worker is active before touching pushManager.
     await navigator.serviceWorker.ready;
 
-    const existing = await registration.pushManager.getSubscription();
-    if (existing) return existing;
-
-    return await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
-    });
+    let existing = await registration.pushManager.getSubscription();
+    if (!existing) {
+      existing = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+      });
+    }
+    return existing;
   } catch {
-    // Subscription is best-effort; foreground notifications are unaffected.
     return null;
   }
 }
