@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ChevronRight,
+  Clock,
   ContactRound,
   LogOut,
   MessageCircle,
@@ -47,6 +48,13 @@ const DRAWER_NAV: {
     sub: "Create staff logins and reset passwords",
     roles: ["admin", "owner", "manager"],
     icon: UserCog,
+  },
+  {
+    href: "/admin/clock",
+    label: "Clock",
+    sub: "Clock in, clock out, and work status",
+    roles: ["admin", "owner", "manager"],
+    icon: Clock,
   },
   {
     href: "/admin/audit",

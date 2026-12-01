@@ -78,6 +78,7 @@ import { GroupDetails } from "@/components/GroupDetails";
 import { MediaHistory } from "@/components/MediaHistory";
 import { PostCounts } from "@/components/PostCounts";
 import { AppointmentForm } from "@/components/AppointmentForm";
+import { AgentGroupClockBar } from "@/components/AgentGroupClockBar";
 import { RoomSearch } from "@/components/RoomSearch";
 import { ReportForm } from "@/components/ReportForm";
 import { ReportTotals } from "@/components/ReportTotals";
@@ -1010,14 +1011,14 @@ export function ChatRoom({
   // ── send (text / staged file share the composer) ────────────
   function submit(e: React.FormEvent | React.KeyboardEvent) {
     e.preventDefault();
-    if (sending || voiceBusy) return;
+    if (assistantLocked || sending || voiceBusy) return;
     if (staged.length > 0) void sendStaged();
     else void sendText();
   }
 
   async function sendText() {
     const text = body.trim();
-    if (!text || sending) return;
+    if (assistantLocked || !text || sending) return;
     if (text.length > MAX_MESSAGE_CHARS) {
       setError(
         `Messages are limited to ${MAX_MESSAGE_CHARS} characters (yours is ${text.length}).`,
@@ -1058,7 +1059,7 @@ export function ChatRoom({
   }
 
   async function sendStaged() {
-    if (staged.length === 0 || sending) return;
+    if (assistantLocked || staged.length === 0 || sending) return;
     setSending(true);
     setError(null);
 
@@ -1125,6 +1126,7 @@ export function ChatRoom({
   }
 
   async function sendVoice(file: File, duration: number) {
+    if (assistantLocked) return;
     const blocked = rejectFile(file);
     if (blocked) {
       setError(blocked);
@@ -1248,6 +1250,13 @@ export function ChatRoom({
       currentUserRole === "assistant" ||
       currentUserRole === "agent" ||
       currentUserRole === "under_agent");
+  const showClock =
+    roomType === "agent_workspace" &&
+    (currentUserRole === "assistant" || currentUserRole === "manager");
+  const [clockedIn, setClockedIn] = useState(true);
+  /** Assistants only: clocked out removes the composer in agent groups. */
+  const assistantLocked =
+    showClock && currentUserRole === "assistant" && !clockedIn;
 
   async function togglePin(msg: Message) {
     if (actionBusy) return;
@@ -1425,6 +1434,10 @@ export function ChatRoom({
           <Info className="size-5" />
         </button>
       </div>
+
+      {showClock && (
+        <AgentGroupClockBar roomId={roomId} onChange={setClockedIn} />
+      )}
 
       {/* ── Pinned messages ────────────────────────────────────── */}
       {pinnedMessages.length > 0 && (
@@ -1781,8 +1794,19 @@ export function ChatRoom({
         </div>
       )}
 
+      {assistantLocked && !readOnly && (
+        <div
+          ref={composerRef}
+          className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
+        >
+          <p className="glass mx-auto w-full max-w-3xl rounded-2xl px-4 py-3 text-center text-[13px] text-muted">
+            You&apos;re clocked out. Press Clocking in! to type in this group.
+          </p>
+        </div>
+      )}
+
       {/* ── Composer (hidden for a read-only admin preview) ────── */}
-      {!readOnly && !dmBlocked && (
+      {!readOnly && !dmBlocked && !assistantLocked && (
       <div
         ref={composerRef}
         className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
@@ -2457,7 +2481,7 @@ function Bubble({
       // A <div>, not a <p>: a body with "- " or "1. " lines renders a real
       // list, and a list inside a <p> is invalid HTML — the browser closes
       // the <p> early and the page no longer matches what React drew.
-      <div className="mt-1 whitespace-pre-wrap break-words px-1 text-[14px] text-ink">
+      <div className="mt-1 select-text whitespace-pre-wrap break-words px-1 text-[14px] text-ink">
         {renderBody(caption, msg, mentionMap, false)}
         {edited}
         {pinMark}
@@ -2520,7 +2544,7 @@ function Bubble({
       {replyQuote}
       <div className={`px-3.5 py-2 ${shape} ${surface}`}>
         {/* A <div>, not a <p>: see the caption above. */}
-        <div className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
+        <div className="select-text whitespace-pre-wrap break-words text-[15px] leading-relaxed">
           {renderBody(msg.body, msg, mentionMap, mine)}
           {edited}
           {pinMark}

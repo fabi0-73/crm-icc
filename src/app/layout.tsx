@@ -4,6 +4,7 @@ import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { ErrorReporter } from "@/components/ErrorReporter";
 import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
+import { TextEditContextMenu } from "@/components/TextEditContextMenu";
 import { serviceWorkerInitScript, themeInitScript } from "@/lib/theme";
 
 const plex = IBM_Plex_Sans({
@@ -56,6 +57,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: serviceWorkerInitScript }} />
         <ErrorReporter />
         <ServiceWorkerRegistrar />
+        <TextEditContextMenu />
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

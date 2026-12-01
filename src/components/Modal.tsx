@@ -28,11 +28,14 @@ export function Modal({
   open,
   onClose,
   children,
+  wide = false,
 }: {
   title: string;
   open: boolean;
   onClose: () => void;
   children: React.ReactNode;
+  /** Wider desktop panel for tables / denser content. */
+  wide?: boolean;
 }) {
   const titleId = useId();
   const mobile = useIsMobile();
@@ -52,6 +55,8 @@ export function Modal({
   }, [open, mobile, onClose]);
 
   if (mobile) {
+    // Auto-height drawers + flex-1/min-h-0 collapse the body to 0 on iOS/
+    // Android. Size by content up to a tall max, then scroll.
     return (
       <Drawer
         open={open}
@@ -60,13 +65,19 @@ export function Modal({
         }}
         showSwipeHandle
       >
-        <DrawerContent className="bg-paper">
+        <DrawerContent className="bg-paper text-ink">
           <DrawerHeader className="pb-2">
             <DrawerTitle className="text-[16px] font-semibold text-ink">
               {title}
             </DrawerTitle>
           </DrawerHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          <div
+            className={`overflow-y-auto overscroll-contain px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] ${
+              wide
+                ? "max-h-[min(85dvh,calc(100dvh-5rem))]"
+                : "max-h-[min(70dvh,calc(100dvh-8rem))]"
+            }`}
+          >
             {children}
           </div>
         </DrawerContent>
@@ -93,7 +104,9 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative z-10 w-full max-w-md rounded-2xl bg-paper shadow-lift max-h-[90dvh] overflow-y-auto"
+        className={`relative z-10 w-full rounded-2xl bg-paper shadow-lift max-h-[90dvh] overflow-y-auto ${
+          wide ? "max-w-3xl" : "max-w-md"
+        }`}
       >
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <h2 id={titleId} className="text-[15px] font-semibold text-ink">

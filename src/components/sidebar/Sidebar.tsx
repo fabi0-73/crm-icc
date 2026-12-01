@@ -23,6 +23,7 @@ import type { MyRoom, Profile } from "@/lib/types";
 export const NAV: { href: string; label: string; roles: Profile["role"][] }[] = [
   { href: "/agents", label: "Agents", roles: ["admin", "owner"] },
   { href: "/admin/users", label: "Users", roles: ["admin", "owner", "manager"] },
+  { href: "/admin/clock", label: "Clock", roles: ["admin", "owner", "manager"] },
   { href: "/admin/audit", label: "Audit", roles: ["admin", "owner", "manager"] },
 ];
 
