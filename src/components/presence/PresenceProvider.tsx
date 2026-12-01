@@ -14,6 +14,14 @@ import type { Role } from "@/lib/types";
 
 const PresenceContext = createContext<ReadonlySet<string>>(new Set());
 
+/**
+ * Re-assert presence while this tab / Windows app is still open (including
+ * when it is minimized or in the background). Closing the tab/app removes
+ * the channel so others flip to offline.
+ */
+const HEARTBEAT_MS = 25_000;
+const REJOIN_MS = 1_500;
+
 /** One presence channel per tab; presence key = userId collapses a
  *  user's multiple tabs into a single online entry. */
 export function PresenceProvider({
@@ -31,28 +39,143 @@ export function PresenceProvider({
   useEffect(() => {
     let channel: RealtimeChannel | null = null;
     let cancelled = false;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    let rejoinTimer: ReturnType<typeof setTimeout> | null = null;
+    let joining = false;
 
-    (async () => {
-      await ensureRealtimeAuth(supabase);
-      if (cancelled) return;
-      channel = supabase.channel("presence:global", {
-        config: { presence: { key: userId } },
+    const syncOnline = () => {
+      if (!channel) return;
+      const state = channel.presenceState<{ user_id: string }>();
+      setOnline(new Set(Object.values(state).flat().map((m) => m.user_id)));
+    };
+
+    const stopHeartbeat = () => {
+      if (heartbeat != null) {
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }
+    };
+
+    const trackSelf = async () => {
+      if (!channel || cancelled) return;
+      try {
+        await channel.track({ user_id: userId });
+      } catch {
+        // Socket may be mid-reconnect; the next SUBSCRIBED/heartbeat retries.
+      }
+    };
+
+    const startHeartbeat = () => {
+      stopHeartbeat();
+      heartbeat = setInterval(() => {
+        void trackSelf();
+      }, HEARTBEAT_MS);
+    };
+
+    const leaveChannel = (ch: RealtimeChannel | null) => {
+      if (!ch) return;
+      void ch.untrack().finally(() => {
+        void supabase.removeChannel(ch);
       });
-      channel
-        .on("presence", { event: "sync" }, () => {
-          const state = channel!.presenceState<{ user_id: string }>();
-          setOnline(new Set(Object.values(state).flat().map((m) => m.user_id)));
-        })
-        .subscribe(async (status) => {
-          if (status === "SUBSCRIBED") {
-            await channel!.track({ user_id: userId });
-          }
+    };
+
+    const scheduleRejoin = () => {
+      if (cancelled || rejoinTimer != null) return;
+      rejoinTimer = setTimeout(() => {
+        rejoinTimer = null;
+        void join();
+      }, REJOIN_MS);
+    };
+
+    const join = async () => {
+      if (cancelled || joining) return;
+      joining = true;
+      try {
+        await ensureRealtimeAuth(supabase);
+        if (cancelled) return;
+
+        // Replace any dead channel before opening a new one.
+        const previous = channel;
+        channel = null;
+        stopHeartbeat();
+        if (previous) {
+          void supabase.removeChannel(previous);
+        }
+
+        const next = supabase.channel("presence:global", {
+          config: { presence: { key: userId } },
         });
-    })();
+        channel = next;
+        next
+          .on("presence", { event: "sync" }, syncOnline)
+          .subscribe(async (status) => {
+            if (cancelled || channel !== next) return;
+            if (status === "SUBSCRIBED") {
+              await trackSelf();
+              startHeartbeat();
+              return;
+            }
+            // Dropped sockets: rebuild so backgrounded apps come back online
+            // instead of staying grey until a full reload.
+            if (
+              status === "CHANNEL_ERROR" ||
+              status === "TIMED_OUT" ||
+              status === "CLOSED"
+            ) {
+              stopHeartbeat();
+              scheduleRejoin();
+            }
+          });
+      } finally {
+        joining = false;
+      }
+    };
+
+    void join();
+
+    // Backgrounding must NOT untrack. Coming back to the window (or the
+    // network) re-asserts presence immediately; the heartbeat covers the
+    // time spent minimized.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void trackSelf();
+    };
+    const onOnline = () => {
+      void trackSelf();
+      scheduleRejoin();
+    };
+    const onFocus = () => {
+      void trackSelf();
+    };
+
+    // Closing the tab / quitting the Windows app: leave right away so
+    // others go offline without waiting for the socket timeout.
+    const onPageHide = () => {
+      stopHeartbeat();
+      if (rejoinTimer != null) {
+        clearTimeout(rejoinTimer);
+        rejoinTimer = null;
+      }
+      const ch = channel;
+      channel = null;
+      leaveChannel(ch);
+    };
+
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("pagehide", onPageHide);
 
     return () => {
       cancelled = true;
-      if (channel) void supabase.removeChannel(channel);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("pagehide", onPageHide);
+      stopHeartbeat();
+      if (rejoinTimer != null) clearTimeout(rejoinTimer);
+      const ch = channel;
+      channel = null;
+      if (ch) void supabase.removeChannel(ch);
     };
   }, [supabase, userId]);
 

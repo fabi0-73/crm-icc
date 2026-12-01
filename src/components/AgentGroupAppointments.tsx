@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Search, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { AppointmentStatusSelect } from "@/components/AppointmentStatusSelect";
 import { Input } from "@/components/ui/Field";
@@ -69,6 +70,22 @@ function hour(time: string, tz: string | null): string {
 
 function textKey(value: string | null | undefined): string {
   return (value ?? "").trim().toLowerCase();
+}
+
+function digitsOnly(value: string | null | undefined): string {
+  return (value ?? "").replace(/\D/g, "");
+}
+
+/** Match Policy #, client name, or phone only. */
+function matchesAppointmentSearch(row: AppointmentRow, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  if (textKey(row.policy_number).includes(q)) return true;
+  if (textKey(row.client_name).includes(q)) return true;
+  if (textKey(row.phone).includes(q)) return true;
+  const qDigits = digitsOnly(q);
+  if (qDigits && digitsOnly(row.phone).includes(qDigits)) return true;
+  return false;
 }
 
 function cmpText(a: string, b: string): number {
@@ -177,6 +194,13 @@ export function AgentGroupAppointments({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [search, setSearch] = useState("");
+
+  // While searching, always load the full agent-group list (period "all")
+  // so matches are not limited to the period chip currently selected.
+  const searchActive = search.trim().length > 0;
+  const listPeriod: Period = searchActive ? "all" : period;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -185,7 +209,7 @@ export function AgentGroupAppointments({
       await Promise.all([
         supabase.rpc("agent_group_appointments", {
           p_room: roomId,
-          p_period: period,
+          p_period: listPeriod,
         }),
         supabase.rpc("list_appointment_comments", { p_room: roomId }),
       ]);
@@ -210,14 +234,16 @@ export function AgentGroupAppointments({
     );
     setComments((notes ?? []) as AppointmentComment[]);
     setLoading(false);
-  }, [supabase, roomId, period]);
+  }, [supabase, roomId, listPeriod]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const shown = useMemo(() => {
-    const list = [...rows];
+    const list = searchActive
+      ? rows.filter((r) => matchesAppointmentSearch(r, search))
+      : [...rows];
     list.sort((a, b) => {
       const av = sortValue(a, sortCol);
       const bv = sortValue(b, sortCol);
@@ -227,7 +253,16 @@ export function AgentGroupAppointments({
       return sortDir === "asc" ? cmp : -cmp;
     });
     return list;
-  }, [rows, sortCol, sortDir]);
+  }, [rows, sortCol, sortDir, search, searchActive]);
+
+  function clearSearch() {
+    setSearch("");
+  }
+
+  function closeSearch() {
+    setSearch("");
+    setSearchOpen(false);
+  }
 
   const exportQuery = `room=${roomId}&period=${period}`;
 
@@ -269,16 +304,29 @@ export function AgentGroupAppointments({
               type="button"
               onClick={() => setPeriod(p)}
               aria-pressed={period === p}
+              disabled={searchActive}
               className={`h-8 rounded-lg px-3 text-[12px] font-semibold ${
-                period === p
+                period === p && !searchActive
                   ? "bg-brand-600 text-white"
-                  : "bg-mist text-muted hover:text-ink"
+                  : "bg-mist text-muted hover:text-ink disabled:opacity-50"
               }`}
             >
               {PERIOD_LABELS[p]}
             </button>
           ))}
         </div>
+        {!searchOpen ? (
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-mist px-3 text-[12px] font-semibold text-ink hover:bg-line"
+            aria-label="Search appointments"
+            title="Search Policy #, client, or phone"
+          >
+            <Search className="size-3.5" />
+            Search
+          </button>
+        ) : null}
         <a
           href={`/api/appointments/export?${exportQuery}`}
           download
@@ -295,17 +343,56 @@ export function AgentGroupAppointments({
         </a>
       </div>
 
+      {searchOpen && (
+        <div className="flex items-center gap-2 border-b border-line px-4 py-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+            <Input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Policy #, client name, or phone"
+              aria-label="Search appointments by Policy #, client name, or phone"
+              autoFocus
+              className="h-10 py-2 pl-9 pr-10"
+            />
+            {searchActive && (
+              <button
+                type="button"
+                onClick={clearSearch}
+                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-muted hover:bg-mist hover:text-ink"
+                aria-label="Clear search"
+                title="Clear search"
+              >
+                <X className="size-4" />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={closeSearch}
+            className="h-10 shrink-0 rounded-full px-3 text-[13px] font-medium text-muted hover:bg-mist hover:text-ink"
+          >
+            Done
+          </button>
+        </div>
+      )}
+
       <p className="px-4 pt-3 text-[13px] text-muted">
         {loading
           ? "Loading…"
-          : `${shown.length} ${shown.length === 1 ? "appointment" : "appointments"}`}
+          : searchActive
+            ? `${shown.length} ${shown.length === 1 ? "match" : "matches"}`
+            : `${shown.length} ${shown.length === 1 ? "appointment" : "appointments"}`}
       </p>
 
       {error && <p className="px-4 pt-2 text-sm text-red-700">{error}</p>}
 
       {!loading && shown.length === 0 ? (
         <p className="px-4 py-10 text-center text-sm text-muted">
-          No appointments in this period.
+          {searchActive
+            ? "No appointments match that search."
+            : "No appointments in this period."}
         </p>
       ) : (
         <div className="overflow-x-auto">

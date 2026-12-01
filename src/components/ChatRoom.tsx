@@ -1393,10 +1393,14 @@ export function ChatRoom({
             href={`/rooms/${roomId}/appointments`}
             className="flex h-10 shrink-0 items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold text-brand-700 hover:bg-mist active:bg-mist dark:text-brand-300"
             aria-label="Appointments"
-            title="Appointments"
+            title={
+              appointmentCount != null
+                ? `${appointmentCount} left today`
+                : "Appointments"
+            }
           >
             <CalendarDays className="size-5" />
-            {canPinMessages && appointmentCount != null && (
+            {appointmentCount != null && (
               <span className="tabular-nums">{appointmentCount}</span>
             )}
           </Link>
