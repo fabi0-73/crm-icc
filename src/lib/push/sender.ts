@@ -51,7 +51,25 @@ type PushPayload = {
   /** Drives how the service worker presents it: a call is persistent and
    *  vibrates until dealt with, a message is a quiet one-shot. */
   type: "call" | "message";
+  /** Absolute ICC logo URLs — iOS Web Push ignores relative icon paths. */
+  icon: string;
+  badge: string;
 };
+
+function pushOrigin(): string {
+  return (
+    process.env.NEXT_PUBLIC_SITE_URL || "https://chat.icenterconsult.com"
+  ).replace(/\/$/, "");
+}
+
+function withIcons(payload: Omit<PushPayload, "icon" | "badge">): PushPayload {
+  const origin = pushOrigin();
+  return {
+    ...payload,
+    icon: `${origin}/icons/icon-192.png`,
+    badge: `${origin}/icons/icon-96.png`,
+  };
+}
 
 let started = false;
 
@@ -106,7 +124,7 @@ export function startPushSender(): void {
         auth: { persistSession: false, autoRefreshToken: false },
       }),
     topic: "push-sender",
-    onSubscribed: "sender subscribed to messages + call_signals",
+    onSubscribed: "sender subscribed to messages + call_signals + approvals",
     attach: (channel, live) =>
       channel
         .on(
@@ -131,8 +149,75 @@ export function startPushSender(): void {
               wasNotified,
             ).catch((e) => console.warn("[push] call handler failed:", e?.message ?? e));
           },
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "call_approval_requests",
+          },
+          (payload) => {
+            if (!live()) return;
+            void onCallApproval(supabase, payload.new as ApprovalRow).catch(
+              (e) =>
+                console.warn(
+                  "[push] approval handler failed:",
+                  e?.message ?? e,
+                ),
+            );
+          },
         ),
   });
+}
+
+type ApprovalRow = {
+  id: string;
+  room_id: string;
+  agent_user_id: string;
+  assistant_id: string;
+  agent_name: string;
+  assistant_name: string;
+  room_name: string;
+  status: string;
+};
+
+/** Agent asked to call an assistant — notify that agent's managers. */
+async function onCallApproval(
+  supabase: SupabaseClient,
+  row: ApprovalRow,
+): Promise<void> {
+  if (!row || row.status !== "pending") return;
+
+  const { data: agent } = await supabase
+    .from("agents")
+    .select("id")
+    .eq("user_id", row.agent_user_id)
+    .maybeSingle();
+  if (!agent?.id) return;
+
+  const { data: managers } = await supabase
+    .from("agent_managers")
+    .select("manager_id")
+    .eq("agent_id", agent.id);
+  const ids = (managers ?? [])
+    .map((m: { manager_id: string }) => m.manager_id)
+    .filter(Boolean);
+  if (ids.length === 0) return;
+
+  const agentLabel = row.agent_name || "An agent";
+  const assistantLabel = row.assistant_name || "an assistant";
+  await sendToUsers(
+    supabase,
+    ids,
+    withIcons({
+      title: "Call approval needed",
+      body: `${agentLabel} wants to call ${assistantLabel}`,
+      url: `/rooms/${row.room_id}`,
+      tag: `call-approval-${row.id}`,
+      type: "call",
+    }),
+  );
 }
 
 /**
@@ -245,23 +330,31 @@ async function onMessage(
   if (msg.kind !== "text" && msg.kind !== "file") return;
 
   // Fetch membership + display fields together so the push leaves as soon as
-  // possible after the INSERT (no sequential round-trips).
-  const [{ data: members }, { data: sender }, { data: room }] = await Promise.all([
-    supabase
-      .from("room_members")
-      .select("user_id")
-      .eq("room_id", msg.room_id),
-    supabase
-      .from("profiles")
-      .select("full_name, public_name")
-      .eq("id", msg.sender_id)
-      .maybeSingle(),
-    supabase
-      .from("rooms")
-      .select("name, type, own_messages_only")
-      .eq("id", msg.room_id)
-      .maybeSingle(),
-  ]);
+  // possible after the INSERT (no sequential round-trips). Include the
+  // per-group alias so assistants show under the name assigned in that room.
+  const [{ data: members }, { data: sender }, { data: room }, { data: aliasRow }] =
+    await Promise.all([
+      supabase
+        .from("room_members")
+        .select("user_id")
+        .eq("room_id", msg.room_id),
+      supabase
+        .from("profiles")
+        .select("full_name, public_name, role")
+        .eq("id", msg.sender_id)
+        .maybeSingle(),
+      supabase
+        .from("rooms")
+        .select("name, type, own_messages_only")
+        .eq("id", msg.room_id)
+        .maybeSingle(),
+      supabase
+        .from("room_member_aliases")
+        .select("alias")
+        .eq("room_id", msg.room_id)
+        .eq("user_id", msg.sender_id)
+        .maybeSingle(),
+    ]);
 
   const everyone = (members ?? [])
     .map((m: { user_id: string }) => m.user_id)
@@ -284,8 +377,13 @@ async function onMessage(
   const senderProfile = sender as {
     full_name: string;
     public_name: string | null;
+    role: string | null;
   } | null;
-  const senderName = senderProfile ? publicDisplayName(senderProfile) : "Someone";
+  const roomAlias =
+    (aliasRow as { alias?: string } | null)?.alias ?? null;
+  const senderName = senderProfile
+    ? publicDisplayName({ ...senderProfile, room_alias: roomAlias })
+    : "Someone";
   const roomType = (room as { type?: string } | null)?.type;
   const roomName = (room as { name?: string } | null)?.name;
   const isDm = roomType === "dm";
@@ -311,13 +409,17 @@ async function onMessage(
   const title = isDm ? senderName : roomName || "New message";
   const body = (isDm ? preview : `${senderName}: ${preview}`).slice(0, 140);
 
-  await sendToUsers(supabase, audience, {
-    title,
-    body,
-    url: `/rooms/${msg.room_id}`,
-    tag: `room-${msg.room_id}`,
-    type: "message",
-  });
+  await sendToUsers(
+    supabase,
+    audience,
+    withIcons({
+      title,
+      body,
+      url: `/rooms/${msg.room_id}`,
+      tag: `room-${msg.room_id}`,
+      type: "message",
+    }),
+  );
 }
 
 /** Incoming call invite → push the one person being rung. */
@@ -349,13 +451,17 @@ async function onCallSignal(
   if (row.kind === "hangup") {
     if (!wasNotified(`${row.call_id}:${row.to_user}`)) return;
     const caller = await callerName();
-    await sendToUsers(supabase, [row.to_user], {
-      title: "Missed call",
-      body: `${caller} called`,
-      url: `/rooms/${row.room_id}`,
-      tag: "call",
-      type: "message",
-    });
+    await sendToUsers(
+      supabase,
+      [row.to_user],
+      withIcons({
+        title: "Missed call",
+        body: `${caller} called`,
+        url: `/rooms/${row.room_id}`,
+        tag: "call",
+        type: "message",
+      }),
+    );
     return;
   }
 
@@ -366,13 +472,17 @@ async function onCallSignal(
   const caller = await callerName();
   const body = p.group ? `${caller} started a group call` : `${caller} is calling`;
 
-  await sendToUsers(supabase, [row.to_user], {
-    title: "Incoming call",
-    body,
-    url: `/rooms/${row.room_id}`,
-    tag: "call",
-    type: "call",
-  });
+  await sendToUsers(
+    supabase,
+    [row.to_user],
+    withIcons({
+      title: "Incoming call",
+      body,
+      url: `/rooms/${row.room_id}`,
+      tag: "call",
+      type: "call",
+    }),
+  );
 }
 
 /** Fan a payload out to every registered device of the given users. */

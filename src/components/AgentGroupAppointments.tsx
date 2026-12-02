@@ -143,11 +143,21 @@ function SortHeader({
   onSort: (col: SortCol) => void;
 }) {
   const dateCol = DATE_COLS.has(col);
+  const textBadge = active
+    ? dir === "asc"
+      ? "A–Z"
+      : "Z–A"
+    : "A–Z";
+  const dateBadge = active
+    ? dir === "desc"
+      ? "Newest"
+      : "Oldest"
+    : null;
   const hint = active
     ? dateCol
       ? dir === "desc"
-        ? "Newest"
-        : "Oldest"
+        ? "Newest first"
+        : "Oldest first"
       : dir === "asc"
         ? "A–Z"
         : "Z–A"
@@ -162,14 +172,34 @@ function SortHeader({
         onClick={() => onSort(col)}
         title={hint}
         aria-label={`${label}: ${hint}`}
-        className={`inline-flex items-center gap-1 hover:text-ink ${
+        className={`inline-flex items-center gap-1.5 hover:text-ink ${
           active ? "text-ink" : "text-muted"
         }`}
       >
-        {label}
-        {active && (
-          <span className="text-[10px] tabular-nums" aria-hidden>
-            {dateCol ? (dir === "desc" ? "↓" : "↑") : dir === "asc" ? "A↓" : "Z↓"}
+        <span>{label}</span>
+        {dateCol ? (
+          dateBadge ? (
+            <span
+              className="rounded-md bg-brand-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+              aria-hidden
+            >
+              {dateBadge}
+            </span>
+          ) : (
+            <span className="text-[11px] font-semibold text-muted/80" aria-hidden>
+              ↕
+            </span>
+          )
+        ) : (
+          <span
+            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
+              active
+                ? "bg-brand-600 text-white"
+                : "border border-line bg-paper text-ink"
+            }`}
+            aria-hidden
+          >
+            {textBadge}
           </span>
         )}
       </button>
@@ -196,6 +226,8 @@ export function AgentGroupAppointments({
   const [error, setError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
+  /** Empty string = all assistants (dialers who booked appointments). */
+  const [assistantFilter, setAssistantFilter] = useState("");
 
   // While searching, always load the full agent-group list (period "all")
   // so matches are not limited to the period chip currently selected.
@@ -240,10 +272,30 @@ export function AgentGroupAppointments({
     void load();
   }, [load]);
 
+  const assistants = useMemo(() => {
+    const names = new Set<string>();
+    for (const r of rows) {
+      const name = r.dialer.trim();
+      if (name) names.add(name);
+    }
+    return Array.from(names).sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: "base" }),
+    );
+  }, [rows]);
+
+  useEffect(() => {
+    if (assistantFilter && !assistants.includes(assistantFilter)) {
+      setAssistantFilter("");
+    }
+  }, [assistants, assistantFilter]);
+
   const shown = useMemo(() => {
-    const list = searchActive
+    let list = searchActive
       ? rows.filter((r) => matchesAppointmentSearch(r, search))
       : [...rows];
+    if (assistantFilter) {
+      list = list.filter((r) => r.dialer.trim() === assistantFilter);
+    }
     list.sort((a, b) => {
       const av = sortValue(a, sortCol);
       const bv = sortValue(b, sortCol);
@@ -253,7 +305,7 @@ export function AgentGroupAppointments({
       return sortDir === "asc" ? cmp : -cmp;
     });
     return list;
-  }, [rows, sortCol, sortDir, search, searchActive]);
+  }, [rows, sortCol, sortDir, search, searchActive, assistantFilter]);
 
   function clearSearch() {
     setSearch("");
@@ -264,7 +316,15 @@ export function AgentGroupAppointments({
     setSearchOpen(false);
   }
 
-  const exportQuery = `room=${roomId}&period=${period}`;
+  const exportQuery = [
+    `room=${roomId}`,
+    `period=${period}`,
+    assistantFilter
+      ? `dialer=${encodeURIComponent(assistantFilter)}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join("&");
 
   function toggleSort(col: SortCol) {
     if (col === sortCol) {
@@ -315,6 +375,22 @@ export function AgentGroupAppointments({
             </button>
           ))}
         </div>
+        <label className="inline-flex h-8 items-center gap-1.5">
+          <span className="sr-only">Assistant</span>
+          <select
+            value={assistantFilter}
+            onChange={(e) => setAssistantFilter(e.target.value)}
+            aria-label="Filter by assistant"
+            className="h-8 max-w-[11rem] rounded-lg border border-line bg-paper px-2 text-[12px] font-semibold text-ink"
+          >
+            <option value="">All assistants</option>
+            {assistants.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
         {!searchOpen ? (
           <button
             type="button"
@@ -383,7 +459,9 @@ export function AgentGroupAppointments({
           ? "Loading…"
           : searchActive
             ? `${shown.length} ${shown.length === 1 ? "match" : "matches"}`
-            : `${shown.length} ${shown.length === 1 ? "appointment" : "appointments"}`}
+            : assistantFilter
+              ? `${shown.length} ${shown.length === 1 ? "appointment" : "appointments"} for ${assistantFilter}`
+              : `${shown.length} ${shown.length === 1 ? "appointment" : "appointments"}`}
       </p>
 
       {error && <p className="px-4 pt-2 text-sm text-red-700">{error}</p>}
@@ -392,7 +470,9 @@ export function AgentGroupAppointments({
         <p className="px-4 py-10 text-center text-sm text-muted">
           {searchActive
             ? "No appointments match that search."
-            : "No appointments in this period."}
+            : assistantFilter
+              ? `No appointments for ${assistantFilter} in this period.`
+              : "No appointments in this period."}
         </p>
       ) : (
         <div className="overflow-x-auto">

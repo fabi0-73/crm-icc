@@ -10,6 +10,7 @@ import { publicDisplayName } from "@/lib/display-name";
 import { PresenceDot } from "@/components/PresenceDot";
 import { NewGroupButton } from "@/components/NewGroupButton";
 import { NewDmButton } from "@/components/NewDmButton";
+import { RoomInvitesBanner } from "@/components/RoomInvitesBanner";
 import { SignOutIcon } from "@/components/icons";
 import { roomEmoji } from "@/lib/room-emoji";
 import { BellOff, CalendarDays, Pin, PinOff, Search } from "lucide-react";
@@ -220,6 +221,8 @@ export function Sidebar({ profile }: { profile: Profile }) {
             })}
           </nav>
         )}
+
+        <RoomInvitesBanner dark />
 
         <SectionHeader
           label="Channels"

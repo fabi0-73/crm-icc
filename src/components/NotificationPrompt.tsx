@@ -52,6 +52,28 @@ function iosNeedsInstall(): boolean {
 }
 
 /**
+ * Apple added Web Push for Home Screen web apps in iOS 16.4.
+ * Older versions have no API we can use from this PWA (APNs would require
+ * a separate native push pipeline with Apple Developer credentials).
+ */
+function iosPushNeeds164(): boolean {
+  if (typeof navigator === "undefined") return false;
+  if (!/iphone|ipad|ipod/i.test(navigator.userAgent)) return false;
+  const m = navigator.userAgent.match(/OS (\d+)_(\d+)/);
+  if (!m) {
+    // Fallback when minor is missing: treat any iOS < 17 UA major as risky
+    // only if major is clearly below 16.
+    const majorOnly = navigator.userAgent.match(/OS (\d+)[._]/);
+    return majorOnly ? Number(majorOnly[1]) < 16 : false;
+  }
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  if (major < 16) return true;
+  if (major === 16 && minor < 4) return true;
+  return false;
+}
+
+/**
  * One-time nudge to turn on notifications. Browsers will not let us enable
  * them silently — permission requires a real click and the browser's own
  * prompt — so this asks in our UI first and only then triggers the native
@@ -61,6 +83,7 @@ function iosNeedsInstall(): boolean {
 export function NotificationPrompt() {
   const [open, setOpen] = useState(false);
   const [needsInstall, setNeedsInstall] = useState(false);
+  const [unsupportedIos, setUnsupportedIos] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -71,12 +94,24 @@ export function NotificationPrompt() {
       window.matchMedia?.("(display-mode: standalone)").matches === true ||
       (navigator as unknown as { standalone?: boolean }).standalone === true;
 
+    // iOS older than 16.4 cannot receive Web Push at all — explain, don't
+    // pretend Enable will work.
+    if (iosPushNeeds164()) {
+      const t = setTimeout(() => {
+        setUnsupportedIos(true);
+        setNeedsInstall(false);
+        setOpen(true);
+      }, DELAY_MS);
+      return () => clearTimeout(t);
+    }
+
     // iOS in a Safari tab: Notification API is missing — show install steps.
     // Never offer "Turn on" there; Apple only allows push from the Home Screen.
     if (!notificationsSupported()) {
       if (!iosNeedsInstall()) return;
       const t = setTimeout(() => {
         setNeedsInstall(true);
+        setUnsupportedIos(false);
         setOpen(true);
       }, DELAY_MS);
       return () => clearTimeout(t);
@@ -145,12 +180,18 @@ export function NotificationPrompt() {
           )}
         </span>
         <div className="min-w-0 flex-1">
-          {needsInstall ? (
+          {unsupportedIos ? (
+            <p className="text-[14px] leading-relaxed text-ink">
+              This iPhone is on iOS before 16.4. Apple does not allow web apps
+              to show notifications on those versions — update to iOS 16.4 or
+              later, then add ICC Desk to your Home Screen to receive alerts.
+            </p>
+          ) : needsInstall ? (
             <>
               <p className="text-[14px] leading-relaxed text-ink">
                 To get calls and messages on your iPhone, add ICC Desk to your
                 Home Screen first — Apple only delivers notifications to
-                installed apps.
+                installed apps (iOS 16.4+).
               </p>
               <ol className="mt-2.5 space-y-1 text-[13px] text-muted">
                 <li>
@@ -179,9 +220,9 @@ export function NotificationPrompt() {
           onClick={dismiss}
           className="rounded-full px-4 py-2 text-[14px] font-medium text-muted hover:bg-mist"
         >
-          {needsInstall ? "Got it" : "Not now"}
+          {needsInstall || unsupportedIos ? "Got it" : "Not now"}
         </button>
-        {!needsInstall && (
+        {!needsInstall && !unsupportedIos && (
           <button
             type="button"
             onClick={() => void enable()}

@@ -1,20 +1,50 @@
 import type { NextConfig } from "next";
+import { existsSync, readFileSync, writeFileSync } from "fs";
+import { join } from "path";
 
 // One id per build, served by /api/version so an open tab can notice a newer
 // deploy and update itself (components/UpdateWatcher).
 //
-// It is deliberately NOT exposed to the browser. next.config is evaluated
-// once per compilation, so a value minted here reaches the browser bundle and
-// the server bundle seconds apart and the two never match — comparing those
-// constants left every tab permanently "stale" (2026-09-19 to 2026-09-23).
-// The browser now learns the build from /api/version at runtime instead.
+// next.config can be evaluated more than once per compilation. A Date.now()
+// fallback would mint different ids for assetPrefix vs APP_BUILD_ID and HTML
+// would point at /b/<wrong>/_next/static → 404. Persist the id to .build-id
+// so every evaluation in this build shares the same value.
 //
 // scripts/deploy.sh sets BUILD_ID to the deployed commit, which also makes
-// /api/version answer "what is live?"; the timestamp is a local fallback.
-const buildId = process.env.BUILD_ID || `b${Date.now().toString(36)}`;
+// /api/version answer "what is live?".
+const buildIdFile = join(__dirname, ".build-id");
+function resolveBuildId(): string {
+  if (process.env.BUILD_ID) return process.env.BUILD_ID;
+  try {
+    if (existsSync(buildIdFile)) {
+      const existing = readFileSync(buildIdFile, "utf8").trim();
+      if (existing) return existing;
+    }
+  } catch {
+    /* ignore */
+  }
+  const minted = `b${Date.now().toString(36)}`;
+  try {
+    writeFileSync(buildIdFile, minted);
+  } catch {
+    /* ignore */
+  }
+  return minted;
+}
+const buildId = resolveBuildId();
+try {
+  writeFileSync(buildIdFile, buildId);
+} catch {
+  /* ignore */
+}
+// Prefix static asset URLs with the build id so a bad/immutable browser cache
+// from a previous deploy cannot keep serving broken JS chunks (USA/Electron
+// ChunkLoadError after the disk-static nginx incident).
+const assetPrefix = `/b/${buildId}`;
 
 const nextConfig: NextConfig = {
   env: { APP_BUILD_ID: buildId },
+  assetPrefix,
   // web-push relies on Node built-ins and dynamic requires — keep it external
   // to the server bundle so the instrumentation sender loads it cleanly.
   serverExternalPackages: ["web-push"],
@@ -31,6 +61,25 @@ const nextConfig: NextConfig = {
           { key: "Content-Type", value: "application/javascript; charset=utf-8" },
         ],
       },
+      // Short revalidate — never "immutable" on errors/poisoned entries.
+      {
+        source: "/_next/static/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=3600, must-revalidate",
+          },
+        ],
+      },
+      {
+        source: "/b/:build/_next/static/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=3600, must-revalidate",
+          },
+        ],
+      },
       // Let PWABuilder / Edge packaging tooling fetch these cross-origin.
       {
         source: "/manifest.webmanifest",
@@ -43,7 +92,7 @@ const nextConfig: NextConfig = {
         source: "/icons/:path*",
         headers: [
           { key: "Access-Control-Allow-Origin", value: "*" },
-          { key: "Cache-Control", value: "public, max-age=86400" },
+          { key: "Cache-Control", value: "public, max-age=2592000" },
         ],
       },
       {

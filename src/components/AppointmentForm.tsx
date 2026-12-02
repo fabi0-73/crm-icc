@@ -19,6 +19,7 @@ type EditRow = {
   appt_time: string;
   appt_tz: string | null;
   dialer_name: string;
+  comment?: string | null;
 };
 
 /** "Wed, Oct 1, 2026" for a YYYY-MM-DD day. */
@@ -170,6 +171,7 @@ export function AppointmentForm({
       setTime(a.appt_time.slice(0, 5));
       setTz(a.appt_tz ?? "");
       setBookedBy(a.dialer_name);
+      setComment(a.comment ?? "");
     })();
     return () => {
       live = false;
@@ -247,6 +249,7 @@ export function AppointmentForm({
         ? await supabase.rpc("update_group_appointment", {
             p_message: editMessageId,
             ...groupFields,
+            p_comment: comment.trim() || null,
           })
         : await supabase.rpc("create_group_appointment", {
             p_room: roomId,
@@ -396,7 +399,7 @@ export function AppointmentForm({
                   ["Client", client.trim()],
                   ["Phone", phone.trim()],
                   ["When", whenText(date, time, tz)],
-                  ...(agentGroup && !editing && comment.trim()
+                  ...(agentGroup && comment.trim()
                     ? ([["Comment", comment.trim()]] as const)
                     : []),
                 ] as const
@@ -570,7 +573,7 @@ export function AppointmentForm({
               </Select>
             </div>
           </div>
-          {agentGroup && !editing && (
+          {agentGroup && (
             <div className="sm:col-span-2">
               <Label htmlFor="appt-comment">
                 Comment <span className="font-normal text-muted">(optional)</span>
@@ -581,7 +584,11 @@ export function AppointmentForm({
                 onChange={(e) => setComment(e.target.value)}
                 rows={3}
                 maxLength={2000}
-                placeholder="Add a note about this appointment"
+                placeholder={
+                  editing
+                    ? "Add or edit a note about this appointment"
+                    : "Add a note about this appointment"
+                }
               />
             </div>
           )}

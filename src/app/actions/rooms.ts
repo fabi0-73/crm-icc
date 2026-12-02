@@ -25,7 +25,13 @@ function actionError(e: unknown, fallback: string) {
 
 export async function createGroup(formData: FormData): Promise<RoomActionResult> {
   try {
-    const { supabase } = await requireRole(["admin", "manager"]);
+    // Assistants may create groups too; invite rules live in create_group_room.
+    const { supabase } = await requireRole([
+      "admin",
+      "owner",
+      "manager",
+      "assistant",
+    ]);
     const name = String(formData.get("name") ?? "").trim();
     const memberRaw = String(formData.get("member_ids") ?? "");
     const memberIds = memberRaw
@@ -104,17 +110,32 @@ export async function addRoomMember(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  // Any active staff member may reach the RPC; the group-vs-workspace
-  // and admin-only rules are enforced there against the caller's
-  // membership, not by app role alone.
-  const { supabase } = await requireRole(["admin", "manager", "assistant"]);
+  // Regular groups: send an invite (invitee must accept). Agent workspaces
+  // still use add_room_member directly.
+  const { supabase } = await requireRole([
+    "admin",
+    "owner",
+    "manager",
+    "assistant",
+  ]);
   const roomId = String(formData.get("room_id") ?? "");
   const userId = String(formData.get("user_id") ?? "");
   const preset = String(
     formData.get("history_preset") ?? "full",
   ) as HistoryPreset;
+  const asInvite = String(formData.get("as_invite") ?? "") === "true";
 
   if (!roomId || !userId) return { error: "Missing room or user." };
+
+  if (asInvite) {
+    const { error } = await supabase.rpc("invite_to_room", {
+      p_room_id: roomId,
+      p_user_id: userId,
+    });
+    if (error) return { error: error.message };
+    revalidatePath(`/rooms/${roomId}`);
+    return { success: "Invite sent." };
+  }
 
   const { error } = await supabase.rpc("add_room_member", {
     p_room_id: roomId,
@@ -155,7 +176,14 @@ export async function leaveRoom(
   if (!roomId) return { error: "Missing room." };
 
   try {
-    const { supabase } = await requireRole(["admin", "manager", "assistant"]);
+    const { supabase } = await requireRole([
+      "admin",
+      "owner",
+      "manager",
+      "assistant",
+      "under_agent",
+      "leader",
+    ]);
     const { error } = await supabase.rpc("leave_room", { p_room_id: roomId });
     if (error) return { error: error.message };
   } catch (e) {
@@ -169,17 +197,23 @@ export async function leaveRoom(
 }
 
 /**
- * Delete a group entirely. Authorization is enforced in the delete_room RPC:
- * an app admin may delete ANY group; a manager or assistant may delete only a
- * group they created. The RPC removes the messages, memberships, and the room
- * (call_signals cascade; audit rows are detached, not lost) in one transaction
- * and returns the attachment object paths it orphaned, which we then sweep from
- * storage — the DB has no FK to the storage bucket, so nothing else does it.
+ * Delete a group or clear a DM. Authorization is enforced in delete_room:
+ * - DM: clears the chat for you only (other person keeps it)
+ * - Group: app admin/owner, or the person who created the group
+ * Attachment paths returned (groups only) are swept from storage best-effort.
  */
 export async function deleteRoom(roomId: string): Promise<RoomActionResult> {
   if (!roomId) return { error: "Missing room." };
   try {
-    const { supabase } = await requireRole(["admin", "manager", "assistant"]);
+    const { supabase } = await requireRole([
+      "admin",
+      "owner",
+      "manager",
+      "assistant",
+      "agent",
+      "under_agent",
+      "leader",
+    ]);
     const { data: paths, error } = await supabase.rpc("delete_room", {
       p_room_id: roomId,
     });

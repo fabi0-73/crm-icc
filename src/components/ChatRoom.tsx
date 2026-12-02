@@ -22,6 +22,7 @@ import {
   Pin,
   Search,
   SendHorizontal,
+  Trash2,
   Underline,
   X,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import {
 } from "@/lib/supabase/realtime";
 import {
   deleteMessage,
+  deleteRoom,
   editMessage,
   markRoomRead,
   setMessagePinned,
@@ -56,7 +58,8 @@ import { Avatar } from "@/components/Avatar";
 import { MentionPopup } from "@/components/MentionPopup";
 import { MessageActions } from "@/components/MessageActions";
 import { MessageStatus } from "@/components/MessageStatus";
-import { deliveryStatus } from "@/lib/receipts";
+import { deliveryStatus, seenByMembers } from "@/lib/receipts";
+import { SeenByAvatars } from "@/components/SeenByAvatars";
 import { matchesName, publicDisplayName } from "@/lib/display-name";
 import { hasAdminPowers } from "@/lib/roles";
 import { MuteToggle, PersonMuteButton } from "@/components/MuteToggle";
@@ -257,6 +260,8 @@ export function ChatRoom({
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showMembers, setShowMembers] = useState(false);
+  const [confirmDeleteDm, setConfirmDeleteDm] = useState(false);
+  const [deletingDm, setDeletingDm] = useState(false);
   /** Which pane of the details sheet is showing (roster vs shared media). */
   const [detailsTab, setDetailsTab] = useState<DetailsTab>("members");
   const [typers, setTypers] = useState<Record<string, number>>({});
@@ -1598,7 +1603,7 @@ export function ChatRoom({
                                 mentionMap={mentionMap}
                                 onJumpToReply={
                                   msg.reply_to
-                                    ? () => jumpToMessage(msg.reply_to!)
+                                    ? () => void revealMessage(msg.reply_to!)
                                     : undefined
                                 }
                                 onMediaLoad={() => {
@@ -1615,6 +1620,18 @@ export function ChatRoom({
                               disabled={readOnly}
                               onToggle={(e) => void react(msg, e)}
                             />
+                            {!msg.deleted_at && (
+                              <SeenByAvatars
+                                mine
+                                readers={seenByMembers(
+                                  msg.created_at,
+                                  msg.sender_id,
+                                  members,
+                                  ownMessagesOnly,
+                                )}
+                                onOpen={() => setSeenFor(msg)}
+                              />
+                            )}
                           </div>
                           {!msg.deleted_at && editing !== msg.id && (
                             <MessageActions
@@ -1707,7 +1724,7 @@ export function ChatRoom({
                               mentionMap={mentionMap}
                               onJumpToReply={
                                 msg.reply_to
-                                  ? () => jumpToMessage(msg.reply_to!)
+                                  ? () => void revealMessage(msg.reply_to!)
                                   : undefined
                               }
                               onMediaLoad={() => {
@@ -2151,8 +2168,53 @@ export function ChatRoom({
                   </li>
                 ))}
               </ul>
-              <div className="border-t border-line p-2">
+              <div className="space-y-2 border-t border-line p-2">
                 <MuteToggle roomId={roomId} />
+                {confirmDeleteDm ? (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 dark:border-red-900/50 dark:bg-red-950/30">
+                    <p className="text-[13px] text-ink">
+                      Delete this chat for you only? The other person keeps it.
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        disabled={deletingDm}
+                        onClick={() => setConfirmDeleteDm(false)}
+                        className="h-9 flex-1 rounded-lg bg-mist text-[13px] font-semibold text-ink"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingDm}
+                        onClick={() => {
+                          void (async () => {
+                            setDeletingDm(true);
+                            const res = await deleteRoom(roomId);
+                            setDeletingDm(false);
+                            if (res.error) {
+                              setError(res.error);
+                              return;
+                            }
+                            router.push("/rooms");
+                          })();
+                        }}
+                        className="h-9 flex-1 rounded-lg bg-red-600 text-[13px] font-semibold text-white disabled:opacity-50"
+                      >
+                        {deletingDm ? "Deleting…" : "Delete"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteDm(true)}
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-xl text-[13px] font-semibold text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                  >
+                    <Trash2 className="size-4" />
+                    Delete chat
+                  </button>
+                )}
               </div>
             </>
           ) : (

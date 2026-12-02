@@ -10,7 +10,7 @@ import {
   PinOff,
   Trash2,
 } from "lucide-react";
-import { REACTIONS } from "@/components/MessageReactions";
+import { ReactionEmojiPicker } from "@/components/ReactionEmojiPicker";
 
 /**
  * The hover/tap "⋯" affordance on a message bubble. On desktop it fades
@@ -100,31 +100,24 @@ export function MessageActions({
         <div
           role="menu"
           className={`absolute bottom-full z-30 mb-1 overflow-hidden rounded-xl border border-line/80 bg-paper py-1 shadow-lg ${
-            canReact ? "w-44" : "w-40"
+            canReact ? "w-[17.5rem]" : "w-40"
           } ${align === "right" ? "right-0" : "left-0"}`}
         >
           {canReact && onReact && (
             <div
-              className={`grid grid-cols-3 gap-0.5 px-1.5 pb-1 pt-0.5 ${
-                canReply || canEdit || canPin || canDelete || onSeenBy ? "mb-1 border-b border-line" : ""
-              }`}
+              className={
+                canReply || canEdit || canPin || canDelete || onSeenBy
+                  ? "mb-1 border-b border-line"
+                  : ""
+              }
               aria-label="React"
             >
-              {REACTIONS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  role="menuitem"
-                  aria-label={`React ${emoji}`}
-                  onClick={() => {
-                    close();
-                    onReact(emoji);
-                  }}
-                  className="flex h-10 items-center justify-center rounded-lg text-[22px] transition-transform hover:bg-mist active:scale-90"
-                >
-                  {emoji}
-                </button>
-              ))}
+              <ReactionEmojiPicker
+                onPick={(emoji) => {
+                  close();
+                  onReact(emoji);
+                }}
+              />
             </div>
           )}
           {canReply && (

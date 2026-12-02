@@ -24,12 +24,20 @@ import {
   subscribeToAllMessageInserts,
   subscribeToMyMembershipChanges,
 } from "@/lib/supabase/realtime";
-import { installAutoResume, playMessageChime } from "@/lib/call/tones";
+import {
+  installAutoResume,
+  playMentionChime,
+  playMessageChime,
+} from "@/lib/call/tones";
 import { readNotifyPrefs } from "@/lib/notify-prefs";
 import { isRoomMuted, isUserMuted, loadMutes } from "@/lib/mutes";
+import { publicDisplayName } from "@/lib/display-name";
 import { notify } from "@/lib/notify";
 import { setTabBadge } from "@/lib/tab-badge";
 import type { MyRoom } from "@/lib/types";
+
+/** Short-lived sender labels for foreground group toasts. */
+const senderNameCache = new Map<string, string>();
 
 function sortRooms(list: MyRoom[]): MyRoom[] {
   return [...list].sort((a, b) => {
@@ -214,21 +222,60 @@ export function RoomsProvider({
           // the user muted (isRoomMuted) stays fully silent — no chime and
           // no pop-up — regardless of the global switches.
           if (mentioned ? prefs.mentions : prefs.messages) {
-            playMessageChime();
+            if (mentioned) playMentionChime();
+            else playMessageChime();
             const room = prev_find(msg.room_id);
             const preview =
               msg.kind === "file" ? "Sent an attachment" : msg.body.slice(0, 140);
-            // Foreground OS toast while the page is visible (including other
-            // rooms in the open app). When the tab/PWA is hidden or closed,
-            // Web Push + the service worker deliver the alert instead — that
-            // avoids duplicate toasts on desktop.
+            // OS toast while the PWA is open (other room / unfocused). On iOS,
+            // lock-screen alerts come from Web Push; in-use alerts must also
+            // go through the service worker (see notify()), because
+            // `new Notification()` is unreliable while the Home Screen app is
+            // open. When the PWA is hidden/closed, Web Push still delivers.
             if (document.visibilityState === "visible") {
-              notify({
-                title: room?.display_name || "New message",
-                body: preview,
-                tag: `room-${msg.room_id}`,
-                url: `/rooms/${msg.room_id}`,
-              });
+              void (async () => {
+                const isDm = room?.type === "dm";
+                let body = preview;
+                if (!isDm && msg.sender_id) {
+                  const cacheKey = `${msg.room_id}:${msg.sender_id}`;
+                  let sender = senderNameCache.get(cacheKey);
+                  if (!sender) {
+                    const [{ data }, { data: aliasRow }] = await Promise.all([
+                      supabase
+                        .from("profiles")
+                        .select("full_name, public_name, role")
+                        .eq("id", msg.sender_id)
+                        .maybeSingle(),
+                      supabase
+                        .from("room_member_aliases")
+                        .select("alias")
+                        .eq("room_id", msg.room_id)
+                        .eq("user_id", msg.sender_id)
+                        .maybeSingle(),
+                    ]);
+                    sender = data
+                      ? publicDisplayName({
+                          ...(data as {
+                            full_name: string;
+                            public_name: string | null;
+                            role: string | null;
+                          }),
+                          room_alias:
+                            (aliasRow as { alias?: string } | null)?.alias ??
+                            null,
+                        })
+                      : "Someone";
+                    senderNameCache.set(cacheKey, sender);
+                  }
+                  body = `${sender}: ${preview}`.slice(0, 140);
+                }
+                notify({
+                  title: room?.display_name || "New message",
+                  body,
+                  tag: `room-${msg.room_id}`,
+                  url: `/rooms/${msg.room_id}`,
+                });
+              })();
             }
           }
         }

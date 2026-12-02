@@ -8,7 +8,12 @@ import { useCall } from "@/components/call/CallProvider";
 import { PhoneIcon, VideoIcon } from "@/components/icons";
 import type { Role, RoomType } from "@/lib/types";
 
-type CallMember = { id: string; full_name: string; public_name?: string | null };
+type CallMember = {
+  id: string;
+  full_name: string;
+  public_name?: string | null;
+  role?: Role;
+};
 
 /** Chat-header call button + member picker. Dialing hands off to the
  *  app-level CallProvider, so the call outlives this room's UI. */
@@ -31,7 +36,15 @@ export function CallButton({
    *  When omitted, no restriction is applied. */
   currentUserRole?: Role;
 }) {
-  const { dial, startGroupCall, prepareGroupCall, phase, signalReady, lobby } = useCall();
+  const {
+    dial,
+    requestAssistantCall,
+    startGroupCall,
+    prepareGroupCall,
+    phase,
+    signalReady,
+    lobby,
+  } = useCall();
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const others = members.filter((m) => m.id !== currentUserId);
@@ -43,29 +56,47 @@ export function CallButton({
     location.hostname === "localhost";
   const busy = phase !== "idle" || Boolean(lobby);
 
-  // #9/#10: in a NON-dm room only admins/managers may START a call. We only
-  // restrict when we positively know the room is a group/workspace AND the
-  // role is assistant/agent — an undefined roomType or role preserves the
-  // previous unrestricted behavior so nothing breaks if the props are absent.
-  const restricted =
+  // In a NON-dm room only admins/managers may START a group call. Agents may
+  // still voice-call an assistant (manager approval) from an agent workspace.
+  const groupStartRestricted =
     roomType !== undefined &&
     roomType !== "dm" &&
     (currentUserRole === "assistant" || currentUserRole === "agent");
+  const agentAssistantVoiceOnly =
+    currentUserRole === "agent" && roomType === "agent_workspace";
+  const pickerBlocked = groupStartRestricted && !agentAssistantVoiceOnly;
   const restrictionTitle = "Only admins and managers can start group calls";
 
   async function start(peer: CallMember, video: boolean) {
-    if (restricted) return;
+    if (pickerBlocked) return;
+    const peerName = publicDisplayName(peer);
+
+    // Agent → assistant voice calls need manager approval before ringing.
+    if (
+      agentAssistantVoiceOnly &&
+      peer.role === "assistant" &&
+      !video
+    ) {
+      setPickerOpen(false);
+      await requestAssistantCall(roomId, roomName, {
+        id: peer.id,
+        full_name: peerName,
+      });
+      return;
+    }
+
+    if (groupStartRestricted) return;
     setPickerOpen(false);
     await dial(
       roomId,
       roomName,
-      { id: peer.id, full_name: publicDisplayName(peer) },
+      { id: peer.id, full_name: peerName },
       video,
     );
   }
 
   async function startGroup(video: boolean) {
-    if (restricted) return;
+    if (groupStartRestricted) return;
     setPickerOpen(false);
     if (video) {
       prepareGroupCall(
@@ -83,16 +114,20 @@ export function CallButton({
     );
   }
 
+  const visibleOthers = agentAssistantVoiceOnly
+    ? others.filter((m) => m.role === "assistant")
+    : others;
+
   return (
     <>
       <button
         type="button"
         onClick={() => setPickerOpen(true)}
-        disabled={busy || restricted}
+        disabled={busy || pickerBlocked}
         className="rounded-full p-2 text-muted hover:bg-mist disabled:opacity-40"
         aria-label="Call"
         title={
-          restricted
+          pickerBlocked
             ? restrictionTitle
             : busy
               ? "Already on a call"
@@ -110,7 +145,12 @@ export function CallButton({
             Calls need HTTPS — mic and camera are blocked on this address.
           </p>
         )}
-        {isGroupRoom && others.length > 0 && (
+        {agentAssistantVoiceOnly && (
+          <p className="mb-3 rounded-md bg-mist px-3 py-2 text-[13px] text-muted">
+            Voice calls to an assistant need a manager&apos;s approval first.
+          </p>
+        )}
+        {isGroupRoom && others.length > 0 && !groupStartRestricted && (
           <div className="mb-3 rounded-lg bg-mist/60 p-3">
             <p className="text-sm font-semibold text-ink">Start group call</p>
             <p className="mt-0.5 text-xs text-muted">
@@ -137,45 +177,60 @@ export function CallButton({
           </div>
         )}
         <p className="text-xs text-muted">
-          {isGroupRoom
-            ? "Or call one person — they'll ring wherever they are."
-            : "They'll ring wherever they are in the app."}
+          {agentAssistantVoiceOnly
+            ? "Pick an assistant — managers will approve before they ring."
+            : isGroupRoom
+              ? "Or call one person — they'll ring wherever they are."
+              : "They'll ring wherever they are in the app."}
         </p>
         <ul className="-mx-2 mt-2 max-h-[60vh] overflow-y-auto">
-          {others.map((m) => (
-            <li
-              key={m.id}
-              className="flex items-center gap-3 rounded-md px-2 py-2.5 hover:bg-mist"
-            >
-              <Avatar name={publicDisplayName(m)} size="sm" userId={m.id} />
-              <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-                {publicDisplayName(m)}
-              </span>
-              <button
-                type="button"
-                disabled={!signalReady || !secure}
-                onClick={() => void start(m, false)}
-                className="rounded-full bg-brand-600 p-2.5 text-white hover:bg-brand-700 disabled:opacity-40"
-                aria-label={`Voice call ${publicDisplayName(m)}`}
-                title="Voice"
+          {visibleOthers.map((m) => {
+            const name = publicDisplayName(m);
+            const assistantVoice =
+              agentAssistantVoiceOnly && m.role === "assistant";
+            return (
+              <li
+                key={m.id}
+                className="flex items-center gap-3 rounded-md px-2 py-2.5 hover:bg-mist"
               >
-                <PhoneIcon size={16} />
-              </button>
-              <button
-                type="button"
-                disabled={!signalReady || !secure}
-                onClick={() => void start(m, true)}
-                className="rounded-full bg-ink-soft p-2.5 text-white hover:bg-ink disabled:opacity-40"
-                aria-label={`Video call ${publicDisplayName(m)}`}
-                title="Video"
-              >
-                <VideoIcon size={16} />
-              </button>
-            </li>
-          ))}
-          {others.length === 0 && (
+                <Avatar name={name} size="sm" userId={m.id} />
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+                  {name}
+                </span>
+                <button
+                  type="button"
+                  disabled={!signalReady || !secure}
+                  onClick={() => void start(m, false)}
+                  className="rounded-full bg-brand-600 p-2.5 text-white hover:bg-brand-700 disabled:opacity-40"
+                  aria-label={`Voice call ${name}`}
+                  title={
+                    assistantVoice
+                      ? "Voice (needs manager approval)"
+                      : "Voice"
+                  }
+                >
+                  <PhoneIcon size={16} />
+                </button>
+                {!assistantVoice && (
+                  <button
+                    type="button"
+                    disabled={!signalReady || !secure || groupStartRestricted}
+                    onClick={() => void start(m, true)}
+                    className="rounded-full bg-ink-soft p-2.5 text-white hover:bg-ink disabled:opacity-40"
+                    aria-label={`Video call ${name}`}
+                    title="Video"
+                  >
+                    <VideoIcon size={16} />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+          {visibleOthers.length === 0 && (
             <li className="px-2 py-8 text-center text-sm text-muted">
-              No one else in this room
+              {agentAssistantVoiceOnly
+                ? "No assistants in this group"
+                : "No one else in this room"}
             </li>
           )}
         </ul>

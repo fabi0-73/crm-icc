@@ -2,15 +2,19 @@
  * ICC Desk service worker — PWA shell + Web Push.
  *
  * Critical for iOS: EVERY push event MUST call showNotification().
- * Returning early when a window is focused counts as a "silent push";
- * after a few of those, WebKit revokes the subscription and the iPhone
- * stops receiving alerts entirely.
+ *
+ * Never intercept /_next/* — caching hashed chunks caused USA/Electron
+ * ChunkLoadError glitches after deploys. On activate we wipe every old
+ * Cache Storage entry and ask open pages to reload once.
  */
 
-const CACHE_VERSION = "icc-desk-pwa-v5";
-const PRECACHE = ["/offline.html"];
+const CACHE_VERSION = "icc-desk-pwa-v9";
+const PRECACHE = [
+  "/offline.html",
+  "/icons/icon-192.png",
+  "/icons/icon-96.png",
+];
 
-/** How long a call notification may sit before we clear it. */
 const CALL_NOTIFICATION_TTL_MS = 65000;
 
 function shouldBypassCache(url) {
@@ -21,8 +25,13 @@ function shouldBypassCache(url) {
   if (path.startsWith("/lk/")) return true;
   if (path.startsWith("/auth/")) return true;
   if (path.startsWith("/_next/")) return true;
-  if (path === "/manifest.webmanifest" || path.startsWith("/icons/")) return true;
+  if (path.startsWith("/b/")) return true; // assetPrefix build bust paths
+  if (path === "/manifest.webmanifest") return true;
   return false;
+}
+
+function isIconAsset(url) {
+  return url.pathname.startsWith("/icons/");
 }
 
 function absoluteUrl(pathOrUrl) {
@@ -31,6 +40,18 @@ function absoluteUrl(pathOrUrl) {
   } catch (_) {
     return self.location.origin + "/";
   }
+}
+
+function notificationIcon(data) {
+  const fromPayload = data && (data.icon || data.badge);
+  if (fromPayload) return absoluteUrl(String(fromPayload));
+  return absoluteUrl("/icons/icon-192.png");
+}
+
+function notificationBadge(data) {
+  const fromPayload = data && data.badge;
+  if (fromPayload) return absoluteUrl(String(fromPayload));
+  return absoluteUrl("/icons/icon-96.png");
 }
 
 self.addEventListener("install", (event) => {
@@ -47,12 +68,25 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(
-        keys
-          .filter((key) => key !== CACHE_VERSION)
-          .map((key) => caches.delete(key)),
-      );
+      await Promise.all(keys.map((key) => caches.delete(key)));
+      const cache = await caches.open(CACHE_VERSION);
+      try {
+        await cache.addAll(PRECACHE);
+      } catch (_) {
+        /* offline during activate — fine */
+      }
       await self.clients.claim();
+      const windows = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      for (const client of windows) {
+        try {
+          client.postMessage({ type: "icc-sw-activated", version: CACHE_VERSION });
+        } catch (_) {
+          /* ignore */
+        }
+      }
     })(),
   );
 });
@@ -69,6 +103,33 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (shouldBypassCache(url)) return;
+
+  if (isIconAsset(url)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(CACHE_VERSION);
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        try {
+          const fresh = await fetch(request);
+          if (fresh && fresh.ok) {
+            try {
+              await cache.put(request, fresh.clone());
+            } catch (_) {
+              /* ignore */
+            }
+          }
+          return fresh;
+        } catch (_) {
+          return (
+            cached ||
+            new Response("", { status: 504, statusText: "offline" })
+          );
+        }
+      })(),
+    );
+    return;
+  }
 
   if (request.mode === "navigate") {
     event.respondWith(
@@ -116,19 +177,21 @@ self.addEventListener("push", (event) => {
         (data && data.tag ? String(data.tag) : null) ||
         (isCall ? "call" : "icc-desk");
       const url = absoluteUrl((data && data.url) || "/rooms");
+      const icon = notificationIcon(data);
+      const badge = notificationBadge(data);
 
       const options = {
         body,
         tag,
-        icon: "/icons/icon-192.png",
-        badge: "/icons/icon-96.png",
+        icon,
+        badge,
+        image: icon,
         renotify: true,
         requireInteraction: isCall,
         vibrate: isCall ? [600, 250, 600, 250, 600] : [100, 50, 100],
-        data: { url, type: isCall ? "call" : "message" },
+        data: { url, type: isCall ? "call" : "message", icon, badge },
       };
 
-      // Tell open pages to refresh UI — but NEVER skip showNotification.
       try {
         const windows = await self.clients.matchAll({
           type: "window",
@@ -152,7 +215,6 @@ self.addEventListener("push", (event) => {
         /* ignore */
       }
 
-      // Required on every path for iOS / Safari Web Push.
       await self.registration.showNotification(title, options);
 
       if (isCall) {
@@ -172,18 +234,15 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-
   const targetUrl = absoluteUrl(
     (event.notification.data && event.notification.data.url) || "/rooms",
   );
-
   event.waitUntil(
     (async () => {
       const clientList = await self.clients.matchAll({
         type: "window",
         includeUncontrolled: true,
       });
-
       for (const client of clientList) {
         try {
           const url = new URL(client.url);
@@ -198,7 +257,6 @@ self.addEventListener("notificationclick", (event) => {
           /* ignore */
         }
       }
-
       if (clientList.length > 0) {
         const client = clientList[0];
         try {
@@ -211,7 +269,6 @@ self.addEventListener("notificationclick", (event) => {
           /* fall through */
         }
       }
-
       if (self.clients.openWindow) {
         await self.clients.openWindow(targetUrl);
       }
@@ -219,8 +276,6 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-// Some browsers fire this when the push endpoint rotates. iOS often does not,
-// but handling it is harmless and helps Android/desktop keep working.
 self.addEventListener("pushsubscriptionchange", (event) => {
   event.waitUntil(
     (async () => {

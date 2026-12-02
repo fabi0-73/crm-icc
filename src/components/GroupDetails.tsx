@@ -89,12 +89,15 @@ export function GroupDetails({
   // rule inside set_room_background.
   const canSetBackground =
     isGroup && (myRoomRole === "admin" || hasAdminPowers(currentUserRole));
-  // Deletion: an app admin removes ANY group; a manager or assistant removes
-  // only a group they created. Mirrors the server rule in delete_room so the
-  // button is never shown to someone the RPC would reject.
+  // Deletion: app admin/owner removes ANY group; anyone else only a group
+  // they created. Mirrors delete_room.
   const canDelete =
     isGroup &&
-    (hasAdminPowers(currentUserRole) || roomCreatedBy === currentUserId);
+    (hasAdminPowers(currentUserRole) ||
+      currentUserRole === "owner" ||
+      roomCreatedBy === currentUserId);
+  // Anyone in the group may leave (after accepting an invite).
+  const canLeave = isGroup;
   // Group and agent group names: the Admin role only (rename_room, 0034).
   const canRename = hasAdminPowers(currentUserRole);
   const showSettings = canManage || (roomType === "agent_workspace" && canRename);
@@ -240,7 +243,7 @@ export function GroupDetails({
               onClick={addModal.openModal}
               className="flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-paper px-3 py-2 text-sm font-medium text-ink hover:bg-mist"
             >
-              <UserPlus className="size-4" /> Add members
+              <UserPlus className="size-4" /> Invite members
             </button>
           </div>
         )}
@@ -273,7 +276,7 @@ export function GroupDetails({
           ))}
         </ul>
 
-        {canManage && (
+        {canLeave && (
           <div className="border-t border-line p-3">
             {confirmLeave ? (
               <div className="flex items-center gap-2">
@@ -521,11 +524,12 @@ function AddMembersModal({
 
   useEffect(() => {
     const supabase = createClient();
+    // Managers, admins, and owners cannot be invited to regular groups.
     void supabase
       .from("profiles")
       .select("id, full_name, public_name, role")
       .eq("is_active", true)
-      .in("role", ["admin", "owner", "manager", "assistant"])
+      .in("role", ["assistant", "under_agent", "leader"])
       .order("full_name")
       .then(({ data }) => {
         const existing = new Set(existingIds);
@@ -549,6 +553,7 @@ function AddMembersModal({
       f.set("room_id", roomId);
       f.set("user_id", userId);
       f.set("history_preset", "full");
+      f.set("as_invite", "true");
       const res = await addRoomMember({}, f);
       if (res.error) {
         setError(res.error);
@@ -563,13 +568,17 @@ function AddMembersModal({
   }
 
   return (
-    <Modal title="Add members" open onClose={onClose}>
+    <Modal title="Invite members" open onClose={onClose}>
       <div className="space-y-4">
         {error && (
           <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
             {error}
           </p>
         )}
+        <p className="text-[12px] text-muted">
+          They receive an invite to accept. Managers, admins, and owners cannot
+          be invited.
+        </p>
         <ul className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-line p-2">
           {candidates.map((p) => (
             <li key={p.id}>
@@ -580,13 +589,15 @@ function AddMembersModal({
                   onChange={() => toggle(p.id)}
                 />
                 <span className="flex-1 text-ink">{publicDisplayName(p)}</span>
-                <span className="text-xs capitalize text-muted">{p.role}</span>
+                <span className="text-xs capitalize text-muted">
+                  {p.role.replace("_", " ")}
+                </span>
               </label>
             </li>
           ))}
           {candidates.length === 0 && (
             <li className="px-2 py-1.5 text-sm text-muted">
-              Everyone is already in this group.
+              No one left to invite.
             </li>
           )}
         </ul>
@@ -597,9 +608,10 @@ function AddMembersModal({
           className="w-full"
         >
           {pending
-            ? "Adding…"
-            : `Add ${selected.length || ""}`.trim() +
-              (selected.length ? " to group" : "")}
+            ? "Sending…"
+            : selected.length
+              ? `Invite ${selected.length}`
+              : "Invite"}
         </Button>
       </div>
     </Modal>

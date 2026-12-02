@@ -109,6 +109,11 @@ export async function ensureNotifyPermission(): Promise<boolean> {
 
 /**
  * Show a notification if allowed. No-op when unsupported or not granted.
+ *
+ * On iOS Home Screen PWAs, `new Notification()` often shows nothing while the
+ * app is open (phone unlocked / in use). Lock-screen alerts still work because
+ * they come from Web Push → service worker. Prefer `registration.showNotification`
+ * so in-use alerts use the same path that already works when locked.
  */
 export function notify(opts: NotifyOptions): void {
   try {
@@ -126,23 +131,58 @@ export function notify(opts: NotifyOptions): void {
     if (!notificationsSupported() || Notification.permission !== "granted") return;
     void opts.force;
 
-    const n = new Notification(opts.title, {
-      body: opts.body,
-      tag: opts.tag,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-96.png",
-    });
-    if (opts.url) {
-      n.onclick = () => {
-        try {
-          window.focus();
-          window.location.href = opts.url as string;
-        } catch {
-          /* ignore */
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "";
+    const icon = `${origin}/icons/icon-192.png`;
+    const badge = `${origin}/icons/icon-96.png`;
+    const url = opts.url
+      ? opts.url.startsWith("http")
+        ? opts.url
+        : `${origin}${opts.url.startsWith("/") ? "" : "/"}${opts.url}`
+      : `${origin}/rooms`;
+
+    void (async () => {
+      try {
+        if ("serviceWorker" in navigator) {
+          const reg =
+            (await navigator.serviceWorker.getRegistration("/")) ||
+            (await navigator.serviceWorker.ready.catch(() => null));
+          if (reg?.showNotification) {
+            await reg.showNotification(opts.title, {
+              body: opts.body,
+              tag: opts.tag,
+              icon,
+              badge,
+              data: { url },
+            });
+            return;
+          }
         }
-        n.close();
-      };
-    }
+      } catch {
+        /* fall through to Notification constructor */
+      }
+
+      try {
+        const n = new Notification(opts.title, {
+          body: opts.body,
+          tag: opts.tag,
+          icon,
+          badge,
+          data: { url },
+        });
+        n.onclick = () => {
+          try {
+            window.focus();
+            window.location.href = url;
+          } catch {
+            /* ignore */
+          }
+          n.close();
+        };
+      } catch {
+        /* notifications are best-effort */
+      }
+    })();
   } catch {
     /* notifications are best-effort */
   }
@@ -169,7 +209,10 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
     return null;
   }
   try {
-    return await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    return await navigator.serviceWorker.register("/sw.js", {
+      scope: "/",
+      updateViaCache: "none",
+    });
   } catch {
     return null;
   }

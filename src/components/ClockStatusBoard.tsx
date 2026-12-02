@@ -303,8 +303,12 @@ export function ClockStatusBoard() {
                     })}
                   </p>
                   <p className="text-[12px] text-muted">
-                    {p.clocked_in ? "Still clocked in" : "Clocked out"} ·{" "}
-                    {formatLastClock(p.last_clock_at)}
+                    {!p.last_clock_at
+                      ? "Not clocked yet"
+                      : p.clocked_in
+                        ? "Still clocked in"
+                        : "Clocked out"}{" "}
+                    · {formatLastClock(p.last_clock_at)}
                   </p>
                 </div>
                 <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
@@ -351,12 +355,18 @@ export function ClockStatusBoard() {
                   )}
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      p.clocked_in
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-mist text-muted"
+                      !p.last_clock_at
+                        ? "bg-mist text-muted"
+                        : p.clocked_in
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-mist text-muted"
                     }`}
                   >
-                    {p.clocked_in ? "Clocked in" : "Clocked out"}
+                    {!p.last_clock_at
+                      ? "Not clocked yet"
+                      : p.clocked_in
+                        ? "Clocked in"
+                        : "Clocked out"}
                   </span>
                 </div>
               </div>
@@ -415,7 +425,13 @@ export function ClockStatusBoard() {
                   <Td className="capitalize text-muted">
                     {roleLabel(p.role)}
                   </Td>
-                  <Td>{p.clocked_in ? "Clocked in" : "Clocked out"}</Td>
+                  <Td>
+                    {!p.last_clock_at
+                      ? "Not clocked yet"
+                      : p.clocked_in
+                        ? "Clocked in"
+                        : "Clocked out"}
+                  </Td>
                   <Td className={stale ? "font-medium text-amber-800 dark:text-amber-200" : "text-muted"}>
                     {formatLastClock(p.last_clock_at)}
                   </Td>

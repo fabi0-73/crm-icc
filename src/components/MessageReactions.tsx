@@ -1,10 +1,10 @@
 "use client";
 
+import { QUICK_REACTIONS } from "@/lib/emoji-catalog";
 import type { Message } from "@/lib/types";
 
-/** The reactions on offer, in picker order. toggle_reaction (0027, 0030) accepts
- *  exactly these strings. */
-export const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "✅", "🌶️"] as const;
+/** @deprecated Prefer QUICK_REACTIONS — kept for older imports. */
+export const REACTIONS = QUICK_REACTIONS;
 
 /**
  * The chips under a message: each emoji with its count. Tapping one adds
@@ -26,20 +26,32 @@ export function MessageReactions({
   disabled?: boolean;
   onToggle: (emoji: string) => void;
 }) {
-  const entries = Object.entries(msg.reactions ?? {}).filter(([, ids]) => ids.length > 0);
-  if (msg.deleted_at || entries.length === 0) return null;
-  // Picker order, so chips don't jump around as people react.
-  entries.sort(
-    (a, b) =>
-      REACTIONS.indexOf(a[0] as (typeof REACTIONS)[number]) -
-      REACTIONS.indexOf(b[0] as (typeof REACTIONS)[number]),
+  const entries = Object.entries(msg.reactions ?? {}).filter(
+    ([, ids]) => ids.length > 0,
   );
+  if (msg.deleted_at || entries.length === 0) return null;
+
+  // Quick reactions first (stable order), then any other emoji alphabetically.
+  const quickIndex = new Map<string, number>(
+    QUICK_REACTIONS.map((e, i) => [e, i]),
+  );
+  entries.sort((a, b) => {
+    const ai = quickIndex.get(a[0]) ?? 1000;
+    const bi = quickIndex.get(b[0]) ?? 1000;
+    if (ai !== bi) return ai - bi;
+    return a[0].localeCompare(b[0]);
+  });
+
   return (
-    <div className={`mt-0.5 flex flex-wrap gap-1 px-1 ${mine ? "justify-end" : ""}`}>
+    <div
+      className={`mt-0.5 flex flex-wrap gap-1 px-1 ${mine ? "justify-end" : ""}`}
+    >
       {entries.map(([emoji, ids]) => {
         const reacted = ids.includes(currentUserId);
         const who = ids
-          .map((id) => (id === currentUserId ? "You" : (names.get(id) ?? "Someone")))
+          .map((id) =>
+            id === currentUserId ? "You" : (names.get(id) ?? "Someone"),
+          )
           .join(", ");
         return (
           <button
@@ -57,7 +69,9 @@ export function MessageReactions({
             }`}
           >
             <span className="text-[14px]">{emoji}</span>
-            {ids.length > 1 && <span className="tabular-nums font-semibold">{ids.length}</span>}
+            {ids.length > 1 && (
+              <span className="tabular-nums font-semibold">{ids.length}</span>
+            )}
           </button>
         );
       })}

@@ -59,6 +59,7 @@ import {
 import { readNotifyPrefs } from "@/lib/notify-prefs";
 import { dismissNotifications, notify } from "@/lib/notify";
 import { IncomingCallOverlay } from "@/components/call/IncomingCallOverlay";
+import { CallApprovalOverlay } from "@/components/call/CallApprovalOverlay";
 import { CallLobby } from "@/components/call/CallLobby";
 import { FloatingCallTile } from "@/components/call/FloatingCallTile";
 import { FullScreenCall } from "@/components/call/FullScreenCall";
@@ -120,7 +121,24 @@ type SignalRow = {
   created_at: string;
 };
 
-export type CallPhase = "idle" | "dialing" | "ringing" | "connecting" | "in-call";
+export type CallPhase =
+  | "idle"
+  | "awaiting-approval"
+  | "dialing"
+  | "ringing"
+  | "connecting"
+  | "in-call";
+
+/** A pending agent→assistant voice call waiting on a manager. */
+export type CallApprovalRequest = {
+  id: string;
+  roomId: string;
+  roomName: string;
+  agentUserId: string;
+  agentName: string;
+  assistantId: string;
+  assistantName: string;
+};
 
 export type ActiveCall = {
   callId: string;
@@ -173,6 +191,8 @@ type CallContextValue = {
   phase: CallPhase;
   call: ActiveCall | null;
   incoming: IncomingCall | null;
+  /** Manager-facing: an agent's request to call an assistant. */
+  approvalRequest: CallApprovalRequest | null;
   view: "full" | "mini";
   muted: boolean;
   camOff: boolean;
@@ -211,6 +231,14 @@ type CallContextValue = {
     peer: { id: string; full_name: string },
     video: boolean,
   ) => Promise<void>;
+  /** Agent → assistant voice: ask managers before ringing the assistant. */
+  requestAssistantCall: (
+    roomId: string,
+    roomName: string,
+    assistant: { id: string; full_name: string },
+  ) => Promise<void>;
+  /** Manager: approve or deny the open agent→assistant request. */
+  decideAssistantCall: (approve: boolean) => Promise<void>;
   /** GROUP CALLS: start a full-mesh call with every other room member. */
   startGroupCall: (
     roomId: string,
@@ -324,6 +352,8 @@ export function CallProvider({
   const [phase, setPhase] = useState<CallPhase>("idle");
   const [call, setCall] = useState<ActiveCall | null>(null);
   const [incoming, setIncoming] = useState<IncomingCall | null>(null);
+  const [approvalRequest, setApprovalRequest] =
+    useState<CallApprovalRequest | null>(null);
   const [view, setView] = useState<"full" | "mini">("full");
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
@@ -478,10 +508,20 @@ export function CallProvider({
   /** Full invited set (initiator + invitees) so leaving can also quiet an
    *  invitee who is still ringing (not yet a connected peer). */
   const groupMembersRef = useRef<string[]>([]);
+  /** Pending agent→assistant approval this tab owns (as the agent). */
+  const approvalRequestIdRef = useRef<string | null>(null);
+  const approvalRequestRef = useRef<CallApprovalRequest | null>(null);
+  /** dial() after a manager approves — set after dial exists. */
+  const dialAfterApprovalRef = useRef<
+    ((req: CallApprovalRequest) => Promise<void>) | null
+  >(null);
+  /** Poll while waiting for manager approval (realtime backup). */
+  const approvalPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   phaseRef.current = phase;
   incomingRef.current = incoming;
   callRef.current = call;
+  approvalRequestRef.current = approvalRequest;
 
   /** True while late invites for a finished call should still be ignored. */
   const isCallDone = useCallback((callId: string) => {
@@ -515,6 +555,10 @@ export function CallProvider({
     if (connectTimerRef.current) {
       clearTimeout(connectTimerRef.current);
       connectTimerRef.current = null;
+    }
+    if (approvalPollRef.current) {
+      clearInterval(approvalPollRef.current);
+      approvalPollRef.current = null;
     }
   }, []);
 
@@ -645,6 +689,8 @@ export function CallProvider({
       setPhase("idle");
       setCall(null);
       setIncoming(null);
+      setApprovalRequest(null);
+      approvalRequestIdRef.current = null;
       setLobby(null);
       lobbyRef.current = null;
       joinPrefsRef.current = null;
@@ -1442,6 +1488,17 @@ export function CallProvider({
   }, [cleanup, send, userId]);
 
   const hangup = useCallback(() => {
+    // Agent cancelled while waiting for a manager.
+    if (
+      phaseRef.current === "awaiting-approval" &&
+      approvalRequestIdRef.current
+    ) {
+      const id = approvalRequestIdRef.current;
+      approvalRequestIdRef.current = null;
+      void supabase.rpc("cancel_assistant_call", { p_request: id });
+      cleanup();
+      return;
+    }
     if (groupRef.current) {
       hangupGroup();
       return;
@@ -1450,7 +1507,7 @@ export function CallProvider({
       void send("hangup", callIdRef.current, peerIdRef.current, roomIdRef.current);
     }
     cleanup({ purge: true });
-  }, [cleanup, hangupGroup, send]);
+  }, [cleanup, hangupGroup, send, supabase]);
 
   // The ICE handler is created before hangup exists, so it ends calls
   // through this ref.
@@ -1699,6 +1756,198 @@ export function CallProvider({
       }
     },
     [cleanup, ensurePc, getMedia, send, showNotice, signalReady, supabase, userId, userName],
+  );
+
+  dialAfterApprovalRef.current = async (req) => {
+    // Leave awaiting-approval without cancelling the (already decided) row.
+    approvalRequestIdRef.current = null;
+    setApprovalRequest(null);
+    // dial() reads phaseRef synchronously and returns early unless idle.
+    // setPhase alone is async, so sync the ref before dialing.
+    phaseRef.current = "idle";
+    setPhase("idle");
+    setCall(null);
+    setStatusText("");
+    callIdRef.current = null;
+    peerIdRef.current = null;
+    roomIdRef.current = null;
+    if (ringTimerRef.current) {
+      clearTimeout(ringTimerRef.current);
+      ringTimerRef.current = null;
+    }
+    if (approvalPollRef.current) {
+      clearInterval(approvalPollRef.current);
+      approvalPollRef.current = null;
+    }
+    stopTones();
+    await dial(
+      req.roomId,
+      req.roomName,
+      { id: req.assistantId, full_name: req.assistantName },
+      false,
+    );
+  };
+
+  /** Agent starts a voice call to an assistant: managers approve first. */
+  const requestAssistantCall = useCallback(
+    async (
+      roomId: string,
+      roomName: string,
+      assistant: { id: string; full_name: string },
+    ) => {
+      if (!signalReady) {
+        showNotice("Still connecting — try again in a moment");
+        return;
+      }
+      if (phaseRef.current !== "idle") return;
+
+      setRejoinable(null);
+      callGenRef.current += 1;
+
+      const { data, error } = await supabase.rpc("request_assistant_call", {
+        p_room: roomId,
+        p_assistant: assistant.id,
+      });
+      if (error || !data) {
+        showNotice(error?.message || "Could not ask managers for approval");
+        return;
+      }
+      const row = data as {
+        id: string;
+        room_id: string;
+        agent_user_id: string;
+        assistant_id: string;
+        agent_name: string;
+        assistant_name: string;
+        room_name: string;
+      };
+
+      approvalRequestIdRef.current = row.id;
+      callIdRef.current = row.id;
+      roomIdRef.current = roomId;
+      peerIdRef.current = assistant.id;
+      acceptedRef.current = true;
+      isCallerRef.current = true;
+      startedLoggedRef.current = false;
+      setCall({
+        callId: row.id,
+        roomId,
+        peerId: assistant.id,
+        peerName: assistant.full_name,
+        video: false,
+      });
+      setPhase("awaiting-approval");
+      phaseRef.current = "awaiting-approval";
+      setView("full");
+      setStatusText("Waiting for manager approval…");
+      startRingback();
+
+      // Poll as a backup if the approval realtime UPDATE is delayed/missed.
+      const requestId = row.id;
+      if (approvalPollRef.current) clearInterval(approvalPollRef.current);
+      approvalPollRef.current = setInterval(() => {
+        if (
+          phaseRef.current !== "awaiting-approval" ||
+          approvalRequestIdRef.current !== requestId
+        ) {
+          if (approvalPollRef.current) {
+            clearInterval(approvalPollRef.current);
+            approvalPollRef.current = null;
+          }
+          return;
+        }
+        void supabase
+          .from("call_approval_requests")
+          .select(
+            "id, room_id, agent_user_id, assistant_id, agent_name, assistant_name, room_name, status",
+          )
+          .eq("id", requestId)
+          .maybeSingle()
+          .then(({ data: latest }) => {
+            if (!latest) return;
+            if (
+              phaseRef.current !== "awaiting-approval" ||
+              approvalRequestIdRef.current !== requestId
+            ) {
+              return;
+            }
+            if (latest.status === "approved") {
+              if (approvalPollRef.current) {
+                clearInterval(approvalPollRef.current);
+                approvalPollRef.current = null;
+              }
+              approvalRequestIdRef.current = null;
+              void dialAfterApprovalRef.current?.({
+                id: latest.id,
+                roomId: latest.room_id,
+                roomName: latest.room_name || roomName,
+                agentUserId: latest.agent_user_id,
+                agentName: latest.agent_name || userName,
+                assistantId: latest.assistant_id,
+                assistantName: latest.assistant_name || assistant.full_name,
+              });
+            } else if (latest.status === "denied") {
+              if (approvalPollRef.current) {
+                clearInterval(approvalPollRef.current);
+                approvalPollRef.current = null;
+              }
+              approvalRequestIdRef.current = null;
+              showNotice("A manager denied the call");
+              cleanup();
+            } else if (
+              latest.status === "cancelled" ||
+              latest.status === "expired"
+            ) {
+              if (approvalPollRef.current) {
+                clearInterval(approvalPollRef.current);
+                approvalPollRef.current = null;
+              }
+              approvalRequestIdRef.current = null;
+              cleanup();
+            }
+          });
+      }, 2000);
+
+      ringTimerRef.current = setTimeout(() => {
+        if (phaseRef.current !== "awaiting-approval") return;
+        const id = approvalRequestIdRef.current;
+        if (id) {
+          approvalRequestIdRef.current = null;
+          void supabase.rpc("expire_assistant_call", { p_request: id });
+        }
+        showNotice("No manager approved in time");
+        cleanup();
+      }, RING_TIMEOUT_MS);
+    },
+    [cleanup, showNotice, signalReady, supabase, userName],
+  );
+
+  const decideAssistantCall = useCallback(
+    async (approve: boolean) => {
+      const req = approvalRequestRef.current;
+      if (!req) return;
+      const { data, error } = await supabase.rpc("decide_assistant_call", {
+        p_request: req.id,
+        p_approve: approve,
+      });
+      if (error) {
+        showNotice(error.message || "Could not send decision");
+        return;
+      }
+      const status = (data as { status?: string } | null)?.status;
+      // Another manager may have already closed it — dismiss either way.
+      stopTones();
+      void dismissNotifications("call");
+      setApprovalRequest(null);
+      if (status === "denied" && !approve) {
+        // We denied it; agent is notified via realtime.
+      } else if (status === "approved" && !approve) {
+        showNotice("Another manager already approved");
+      } else if (status === "denied" && approve) {
+        showNotice("Another manager already denied");
+      }
+    },
+    [showNotice, supabase],
   );
 
   /**
@@ -2422,12 +2671,156 @@ export function CallProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase, userId]);
 
+  // Agent→assistant call approvals: managers see INSERT, everyone involved
+  // sees UPDATE (first decision closes the request for all).
+  useEffect(() => {
+    let cancelled = false;
+    let channel: RealtimeChannel | null = null;
+
+    type ApprovalRow = {
+      id: string;
+      room_id: string;
+      agent_user_id: string;
+      assistant_id: string;
+      agent_name: string;
+      assistant_name: string;
+      room_name: string;
+      status: string;
+    };
+
+    const asRequest = (row: ApprovalRow): CallApprovalRequest => ({
+      id: row.id,
+      roomId: row.room_id,
+      roomName: row.room_name || "Agent group",
+      agentUserId: row.agent_user_id,
+      agentName: row.agent_name || "Agent",
+      assistantId: row.assistant_id,
+      assistantName: row.assistant_name || "Assistant",
+    });
+
+    const onInsert = (row: ApprovalRow) => {
+      if (row.status !== "pending") return;
+      // Calling agent already has local awaiting-approval UI.
+      if (row.agent_user_id === userId) return;
+      // Managers / admins / owners: show approve/deny.
+      if (
+        userRole !== "manager" &&
+        userRole !== "admin" &&
+        userRole !== "owner"
+      ) {
+        return;
+      }
+      // Still show while the manager is already on another call — they must
+      // be able to approve/deny without hanging up first. Only skip if another
+      // approval prompt is already open.
+      if (approvalRequestRef.current) return;
+      setApprovalRequest(asRequest(row));
+      const onAnotherCall =
+        phaseRef.current !== "idle" || Boolean(lobbyRef.current);
+      // Don't blast the ringtone over an active call; the overlay + notify
+      // are enough. Idle managers still get the ring.
+      if (!onAnotherCall && readNotifyPrefs().calls) startRingtone();
+      notify({
+        title: "Call approval needed",
+        body: `${row.agent_name || "An agent"} wants to call ${row.assistant_name || "an assistant"}`,
+        tag: "call",
+        url: "/rooms/" + row.room_id,
+        force: true,
+      });
+    };
+
+    const onUpdate = (row: ApprovalRow) => {
+      // Manager tabs: clear the prompt once anyone decides.
+      if (approvalRequestRef.current?.id === row.id) {
+        stopTones();
+        void dismissNotifications("call");
+        setApprovalRequest(null);
+      }
+
+      // Agent tab waiting on this request.
+      if (
+        row.agent_user_id === userId &&
+        approvalRequestIdRef.current === row.id &&
+        phaseRef.current === "awaiting-approval"
+      ) {
+        if (row.status === "approved") {
+          const req = asRequest(row);
+          approvalRequestIdRef.current = null;
+          void dialAfterApprovalRef.current?.(req);
+          return;
+        }
+        if (row.status === "denied") {
+          approvalRequestIdRef.current = null;
+          showNotice("A manager denied the call");
+          cleanup();
+          return;
+        }
+        if (row.status === "cancelled" || row.status === "expired") {
+          approvalRequestIdRef.current = null;
+          cleanup();
+        }
+      }
+    };
+
+    (async () => {
+      await ensureRealtimeAuth(supabase);
+      if (cancelled) return;
+      channel = supabase
+        .channel(`call-approval:${userId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "call_approval_requests",
+          },
+          (payload) => onInsert(payload.new as ApprovalRow),
+        )
+        .on(
+          "postgres_changes",
+          {
+            event: "UPDATE",
+            schema: "public",
+            table: "call_approval_requests",
+          },
+          (payload) => onUpdate(payload.new as ApprovalRow),
+        )
+        .subscribe();
+
+      // Catch a request that arrived while this tab was offline.
+      if (
+        userRole === "manager" ||
+        userRole === "admin" ||
+        userRole === "owner"
+      ) {
+        const { data } = await supabase
+          .from("call_approval_requests")
+          .select(
+            "id, room_id, agent_user_id, assistant_id, agent_name, assistant_name, room_name, status",
+          )
+          .eq("status", "pending")
+          .order("created_at", { ascending: false })
+          .limit(5);
+        if (cancelled || !data?.length) return;
+        // Show even if this manager is mid-call.
+        if (approvalRequestRef.current) return;
+        onInsert(data[0] as ApprovalRow);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [cleanup, showNotice, supabase, userId, userRole]);
+
   const value = useMemo<CallContextValue>(
     () => ({
       selfId: userId,
       phase,
       call,
       incoming,
+      approvalRequest,
       view,
       muted,
       camOff,
@@ -2450,6 +2843,8 @@ export function CallProvider({
       dismissRejoin,
       joinGroupCall,
       dial,
+      requestAssistantCall,
+      decideAssistantCall,
       startGroupCall,
       prepareGroupCall,
       openIncomingLobby,
@@ -2476,6 +2871,7 @@ export function CallProvider({
       phase,
       call,
       incoming,
+      approvalRequest,
       view,
       muted,
       camOff,
@@ -2498,6 +2894,8 @@ export function CallProvider({
       dismissRejoin,
       joinGroupCall,
       dial,
+      requestAssistantCall,
+      decideAssistantCall,
       startGroupCall,
       prepareGroupCall,
       openIncomingLobby,
@@ -2530,6 +2928,8 @@ export function CallProvider({
       {/* GROUP CALLS: persistent per-peer audio sinks, same rationale. */}
       <PeerAudioSinks />
       {incoming && phase === "ringing" && !lobby && <IncomingCallOverlay />}
+      {/* Above an active call / incoming ring so managers can decide mid-call. */}
+      {approvalRequest && <CallApprovalOverlay />}
       {lobby && <CallLobby />}
       {onCall && (view === "full" ? <FullScreenCall /> : <FloatingCallTile />)}
       {notice && (

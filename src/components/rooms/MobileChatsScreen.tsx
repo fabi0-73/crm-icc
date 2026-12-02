@@ -11,6 +11,7 @@ import { Avatar } from "@/components/Avatar";
 import { PresenceDot } from "@/components/PresenceDot";
 import { NewDmButton } from "@/components/NewDmButton";
 import { NewGroupButton } from "@/components/NewGroupButton";
+import { RoomInvitesBanner } from "@/components/RoomInvitesBanner";
 import { Input } from "@/components/uikit/input";
 import { useRoomMuted } from "@/lib/mutes";
 import type { MyRoom } from "@/lib/types";
@@ -235,6 +236,8 @@ export function MobileChatsScreen({
             aria-label="Search conversations"
           />
         </div>
+
+        <RoomInvitesBanner />
 
         <div className="no-scrollbar mt-2.5 flex gap-2 overflow-x-auto px-4 pb-3">
           {FILTERS.map((f) => {

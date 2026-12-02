@@ -39,13 +39,21 @@ export function NewGroupButton({
   useEffect(() => {
     if (!open) return;
     const supabase = createClient();
-    void supabase
-      .from("profiles")
-      .select("id, full_name, public_name, role")
-      .eq("is_active", true)
-      .in("role", ["admin", "owner", "manager", "assistant"])
-      .order("full_name")
-      .then(({ data }) => setStaff((data ?? []) as typeof staff));
+    // Invites cannot go to managers, admins, or owners — only peers.
+    void (async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      const { data } = await supabase
+        .from("profiles")
+        .select("id, full_name, public_name, role")
+        .eq("is_active", true)
+        .in("role", ["assistant", "under_agent", "leader"])
+        .order("full_name");
+      setStaff(
+        ((data ?? []) as typeof staff).filter((p) => p.id !== user?.id),
+      );
+    })();
   }, [open]);
 
   function reset() {
@@ -182,7 +190,11 @@ export function NewGroupButton({
           </div>
 
           <div>
-            <p className="mb-1.5 text-[13px] font-medium text-ink">Members</p>
+            <p className="mb-1.5 text-[13px] font-medium text-ink">Invite</p>
+            <p className="mb-1.5 text-[12px] text-muted">
+              They get an invite to accept. Managers, admins, and owners cannot
+              be invited.
+            </p>
             <ul className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-line p-2">
               {staff.map((p) => (
                 <li key={p.id}>
@@ -196,21 +208,21 @@ export function NewGroupButton({
                       {publicDisplayName(p)}
                     </span>
                     <span className="text-xs capitalize text-muted">
-                      {p.role}
+                      {p.role.replace("_", " ")}
                     </span>
                   </label>
                 </li>
               ))}
               {staff.length === 0 && (
                 <li className="px-2 py-1.5 text-sm text-muted">
-                  No other staff to add yet.
+                  No one available to invite yet.
                 </li>
               )}
             </ul>
           </div>
 
           <Button type="submit" disabled={pending || uploading} className="w-full">
-            {pending ? "Creating…" : "Create"}
+            {pending ? "Creating…" : "Create & send invites"}
           </Button>
         </form>
       </Modal>
