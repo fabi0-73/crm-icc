@@ -4,7 +4,7 @@ import { sitePath } from "@/lib/site-url";
 
 // Everything else needs a session. /auth/signout is deliberately NOT
 // here: it runs with the (still valid) session it is about to clear.
-const PUBLIC_PATHS = ["/login", "/privacy"];
+const PUBLIC_PATHS = ["/login", "/privacy", "/signup"];
 
 function isPublic(pathname: string) {
   // Bare "/" must be public too: PWABuilder's Windows packager loads the
@@ -95,10 +95,13 @@ export async function updateSession(request: NextRequest) {
     return redirectWithCookies(request, `/login?next=${next}`, response);
   }
 
-  // Logged-in users landing on "/" or /login go to rooms.
+  // Logged-in users landing on "/" , /login, or /signup go to rooms.
   // Anonymous "/" stays public (HTTP 200) — a 307 from the bare domain
   // breaks PWABuilder Windows packaging ("Failed to find any icons").
-  if (user && (pathname === "/login" || pathname === "/")) {
+  if (
+    user &&
+    (pathname === "/login" || pathname === "/signup" || pathname === "/")
+  ) {
     return redirectWithCookies(request, "/rooms", response);
   }
 

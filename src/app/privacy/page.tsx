@@ -22,8 +22,10 @@ export default function PrivacyPage() {
         <div className="mt-8 space-y-6 text-[15px] leading-relaxed">
           <p>
             ICC Desk is the private staff messaging app of {COMPANY_NAME}{" "}
-            ({COMPANY_SHORT}). Accounts are created by an administrator. This
-            policy describes what the app stores and who can see it.
+            ({COMPANY_SHORT}). Staff accounts are created by an administrator.
+            Agents may also create their own account; those accounts can chat
+            only with the assigned contact. This policy describes what the app
+            stores and who can see it.
           </p>
 
           <section>

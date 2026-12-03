@@ -115,27 +115,34 @@ export function GlobalSearch() {
 
         const { data: me } = await supabase
           .from("profiles")
-          .select("role")
+          .select("role, contact_only_user_id")
           .eq("id", user.id)
-          .maybeSingle<{ role: Profile["role"] }>();
+          .maybeSingle<{
+            role: Profile["role"];
+            contact_only_user_id: string | null;
+          }>();
         const allowed: Profile["role"][] =
           me?.role === "agent"
             ? ["admin", "owner", "manager"]
             : ["admin", "owner", "manager", "assistant", "agent", "under_agent"];
 
         const pattern = `"%${q.replace(/["\\]/g, "\\$&")}%"`;
+        let peopleQuery = supabase
+          .from("profiles")
+          .select("id, full_name, public_name, role, phone")
+          .eq("is_active", true)
+          .in("role", allowed)
+          .neq("id", user.id)
+          .or(
+            `full_name.ilike.${pattern},public_name.ilike.${pattern},phone.ilike.${pattern}`,
+          )
+          .order("full_name")
+          .limit(MAX_PEOPLE);
+        if (me?.contact_only_user_id) {
+          peopleQuery = peopleQuery.eq("id", me.contact_only_user_id);
+        }
         const [peopleRes, msgRes, apptRes] = await Promise.all([
-          supabase
-            .from("profiles")
-            .select("id, full_name, public_name, role, phone")
-            .eq("is_active", true)
-            .in("role", allowed)
-            .neq("id", user.id)
-            .or(
-              `full_name.ilike.${pattern},public_name.ilike.${pattern},phone.ilike.${pattern}`,
-            )
-            .order("full_name")
-            .limit(MAX_PEOPLE),
+          peopleQuery,
           // Full history via RLS — not limited to messages already on screen.
           supabase
             .from("messages")

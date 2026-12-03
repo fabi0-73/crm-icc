@@ -244,7 +244,12 @@ export function Sidebar({ profile }: { profile: Profile }) {
           )}
         </div>
 
-        <SectionHeader label="Direct messages" action={<NewDmButton dark />} />
+        <SectionHeader
+          label="Direct messages"
+          action={
+            profile.contact_only_user_id ? undefined : <NewDmButton dark />
+          }
+        />
         <div className="space-y-0.5">
           {dms.map((r) => (
             <RoomRow

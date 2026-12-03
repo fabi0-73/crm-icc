@@ -17,7 +17,9 @@ export const getCurrentProfile = cache(async () => {
   if (!user) return null;
   const { data: profile } = await supabase
     .from("profiles")
-    .select("id, full_name, role, is_active, created_at, avatar_url, public_name")
+    .select(
+      "id, full_name, role, is_active, created_at, avatar_url, public_name, contact_only_user_id",
+    )
     .eq("id", user.id)
     .maybeSingle();
   if (!profile || !profile.is_active) return null;

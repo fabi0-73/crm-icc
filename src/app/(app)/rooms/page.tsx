@@ -16,7 +16,10 @@ export default async function RoomsPage() {
     <>
       {/* Mobile: the full chats home (live via RoomsProvider). */}
       <div className="h-full sm:hidden">
-        <MobileChatsScreen canCreateGroup={canCreateGroup} />
+        <MobileChatsScreen
+          canCreateGroup={canCreateGroup}
+          contactOnly={Boolean(profile.contact_only_user_id)}
+        />
       </div>
       {/* Desktop: the sidebar already lists everything. */}
       <div className="hidden h-full items-center justify-center bg-stream sm:flex">

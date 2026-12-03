@@ -38,6 +38,12 @@ export default async function LoginPage({
         </div>
 
         <p className="mt-5 text-center text-sm text-white/50">
+          Agent without an account?{" "}
+          <Link href="/signup" className="font-medium text-white underline">
+            Create one
+          </Link>
+        </p>
+        <p className="mt-2 text-center text-sm text-white/50">
           Forgot your password? Ask an admin to reset it.
         </p>
       </div>

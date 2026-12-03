@@ -178,8 +178,11 @@ function ChatRow({ room }: { room: MyRoom }) {
  *  conversation list. Same live state as the desktop sidebar. */
 export function MobileChatsScreen({
   canCreateGroup,
+  contactOnly = false,
 }: {
   canCreateGroup: boolean;
+  /** Self-registered agents locked to one contact — no compose button. */
+  contactOnly?: boolean;
 }) {
   const { rooms } = useRooms();
   const [query, setQuery] = useState("");
@@ -220,7 +223,7 @@ export function MobileChatsScreen({
             >
               <Telescope className="size-[18px]" />
             </button>
-            <NewDmButton big />
+            {!contactOnly && <NewDmButton big />}
             {canCreateGroup && <NewGroupButton compact big />}
           </div>
         </div>

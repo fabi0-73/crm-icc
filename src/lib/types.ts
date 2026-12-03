@@ -10,6 +10,11 @@ export type Profile = {
   avatar_url?: string | null;
   /** Chat-facing alias (assistants and agents); see lib/display-name. */
   public_name?: string | null;
+  /**
+   * When set, this person may only have a DM with that user
+   * (self-registered agents locked to Enxhi Sulaj).
+   */
+  contact_only_user_id?: string | null;
 };
 
 export type Agent = {
