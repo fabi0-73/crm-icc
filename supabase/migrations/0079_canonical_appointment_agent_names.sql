@@ -6,8 +6,9 @@ returns text
 language sql
 immutable
 as $$
-  select lower(
-    regexp_replace(
+  -- Lower first: stripping [^a-z0-9] before lower would delete capitals.
+  select regexp_replace(
+    lower(
       regexp_replace(
         regexp_replace(
           regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g'),
@@ -17,11 +18,11 @@ as $$
         ),
         '\s*\(\d+\)\s*$',
         ''
-      ),
-      '[^a-z0-9 ]',
-      '',
-      'g'
-    )
+      )
+    ),
+    '[^a-z0-9 ]',
+    '',
+    'g'
   )
 $$;
 
