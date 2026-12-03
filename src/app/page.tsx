@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { LoginForm } from "@/components/LoginForm";
 import { ClearBadge } from "@/components/ClearBadge";
 
@@ -38,7 +39,11 @@ export default function Home() {
       </div>
 
       <p className="mt-10 text-center text-[12px] text-white/45">
-        Internal messaging for agent support teams
+        International Consulting Center (ICC)
+        <span className="mx-1.5">·</span>
+        <Link href="/privacy" className="underline">
+          Privacy policy
+        </Link>
       </p>
     </div>
   );

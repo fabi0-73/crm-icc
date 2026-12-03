@@ -253,9 +253,21 @@ export async function reactivateUser(
     return { error: friendlyAuthError((e as Error).message, "Server misconfigured.") };
   }
 
+  const { data: target } = await service
+    .from("profiles")
+    .select("deletion_completed_at, deletion_requested_at")
+    .eq("id", userId)
+    .maybeSingle();
+  if (target?.deletion_completed_at) {
+    return {
+      error:
+        "This deletion is finished. The login was removed and cannot be restored.",
+    };
+  }
+
   const { error } = await service
     .from("profiles")
-    .update({ is_active: true })
+    .update({ is_active: true, deletion_requested_at: null })
     .eq("id", userId);
 
   if (error) return { error: error.message };
@@ -267,8 +279,32 @@ export async function reactivateUser(
     { ban_duration: "none" },
   );
   if (unbanError) {
-    await service.from("profiles").update({ is_active: false }).eq("id", userId);
+    await service
+      .from("profiles")
+      .update({
+        is_active: false,
+        deletion_requested_at: target?.deletion_requested_at ?? null,
+      })
+      .eq("id", userId);
     return { error: `Could not reactivate: ${unbanError.message}` };
+  }
+
+  if (target?.deletion_requested_at) {
+    const { data: agent } = await service
+      .from("agents")
+      .select("id")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (agent) {
+      await service.from("agents").update({ status: "active" }).eq("id", agent.id);
+    }
+    const reopen = service
+      .from("assignments")
+      .update({ removed_at: null, removed_by: null, removal_reason: null })
+      .eq("removal_reason", "Account deletion requested");
+    await (agent
+      ? reopen.or(`assistant_id.eq.${userId},agent_id.eq.${agent.id}`)
+      : reopen.eq("assistant_id", userId));
   }
 
   await service.from("audit_logs").insert({
@@ -280,7 +316,87 @@ export async function reactivateUser(
   });
 
   revalidatePath("/admin/users");
-  return { success: "User reactivated." };
+  const cancelling = String(formData.get("intent") ?? "") === "cancel-deletion";
+  return {
+    success: cancelling
+      ? "Deletion request cancelled. They can sign in again."
+      : "User reactivated.",
+  };
+}
+
+/**
+ * Finishes a deletion the person already started. Removes the login,
+ * phone, and profile photo. Messages stay in the rooms under their name.
+ */
+export async function finishAccountDeletion(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const { profile: actor } = await requireRole(["admin"]);
+  const userId = String(formData.get("user_id") ?? "");
+  if (!userId) return { error: "Missing user." };
+  if (userId === actor.id) return { error: "You cannot finish your own deletion." };
+
+  let service;
+  try {
+    service = createServiceClient();
+  } catch (e) {
+    return { error: friendlyAuthError((e as Error).message, "Server misconfigured.") };
+  }
+
+  const { data: target } = await service
+    .from("profiles")
+    .select("deletion_requested_at, deletion_completed_at")
+    .eq("id", userId)
+    .maybeSingle();
+  if (!target) return { error: "That account no longer exists." };
+  if (!target.deletion_requested_at) {
+    return { error: "This person has not asked to delete their account." };
+  }
+  if (target.deletion_completed_at) {
+    return { error: "This deletion is already finished." };
+  }
+
+  const { error: authError } = await service.auth.admin.updateUserById(userId, {
+    email: `deleted.${userId}@iccdesk.invalid`,
+    password: generatePassword(),
+    email_confirm: true,
+    ban_duration: "876000h",
+    user_metadata: {},
+  });
+  if (authError) return { error: `Could not remove the login: ${authError.message}` };
+
+  const { error } = await service
+    .from("profiles")
+    .update({
+      phone: null,
+      avatar_url: null,
+      is_active: false,
+      deletion_completed_at: new Date().toISOString(),
+    })
+    .eq("id", userId);
+  if (error) return { error: error.message };
+
+  const prefix = `users/${userId}`;
+  const { data: files } = await service.storage.from("avatars").list(prefix);
+  const keys = (files ?? []).map((file) => `${prefix}/${file.name}`);
+  if (keys.length) await service.storage.from("avatars").remove(keys);
+
+  await service.from("push_subscriptions").delete().eq("user_id", userId);
+
+  await service.from("audit_logs").insert({
+    actor_id: actor.id,
+    action: "user.deletion_completed",
+    target_type: "profile",
+    target_id: userId,
+    metadata: { messages_kept: true },
+  });
+
+  revalidatePath("/admin/users");
+  return {
+    success:
+      "Login removed. Their messages stay in the rooms under their name.",
+  };
 }
 
 /* ── Account deletion ─────────────────────────────────────────────────

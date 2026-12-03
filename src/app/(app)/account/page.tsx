@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ChevronLeft, LogOut } from "lucide-react";
+import { DeleteOwnAccount } from "@/components/DeleteOwnAccount";
 import { requireProfile } from "@/lib/auth";
 import { signOut } from "@/app/actions/auth";
 import { emailToUsername } from "@/lib/username";
@@ -121,6 +122,15 @@ export default async function AccountPage() {
         <InstalledAppVersion />
 
         <NotificationSettings />
+
+        <DeleteOwnAccount />
+
+        <p className="px-1 text-center text-[13px]">
+          <Link href="/privacy" className="font-medium text-brand-600">
+            Privacy policy
+          </Link>
+          <span className="text-muted"> · International Consulting Center (ICC)</span>
+        </p>
 
         <form action={signOut}>
           <button

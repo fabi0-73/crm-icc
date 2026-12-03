@@ -16,7 +16,8 @@ const plex = IBM_Plex_Sans({
 
 export const metadata: Metadata = {
   title: "ICC Desk",
-  description: "Internal messaging for agent support teams",
+  description:
+    "Staff messaging for International Consulting Center (ICC).",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,

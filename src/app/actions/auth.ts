@@ -8,7 +8,8 @@ import { usernameToEmail } from "@/lib/username";
 
 export type AuthState = { error?: string; success?: string };
 
-const DEACTIVATED = "This account has been deactivated. Ask an admin to restore it.";
+const DEACTIVATED =
+  "This account is closed. Ask an admin if this was a mistake.";
 
 export async function signIn(
   _prev: AuthState,

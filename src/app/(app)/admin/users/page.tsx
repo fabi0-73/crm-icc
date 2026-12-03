@@ -8,7 +8,11 @@ import { ResetPasswordButton } from "@/components/ResetPasswordButton";
 import { RenameUserButton } from "@/components/RenameUserButton";
 import { DeleteUserButton } from "@/components/DeleteUserButton";
 import { ActionForm } from "@/components/ActionForm";
-import { deactivateUser, reactivateUser } from "@/app/actions/admin";
+import {
+  deactivateUser,
+  finishAccountDeletion,
+  reactivateUser,
+} from "@/app/actions/admin";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/Table";
 
@@ -78,7 +82,9 @@ export default async function UsersPage({
   const [{ data: users, error }, usernames, statusRes] = await Promise.all([
     supabase
       .from("profiles")
-      .select("id, full_name, public_name, role, is_active, created_at")
+      .select(
+        "id, full_name, public_name, role, is_active, created_at, deletion_requested_at, deletion_completed_at",
+      )
       .order("full_name"),
     loadUsernames(),
     supabase.rpc("list_assistant_statuses"),
@@ -93,14 +99,19 @@ export default async function UsersPage({
     );
   }
 
-  const all = users ?? [];
+  const all = (users ?? []) as Array<
+    NonNullable<typeof users>[number] & {
+      deletion_requested_at: string | null;
+      deletion_completed_at: string | null;
+    }
+  >;
   const counts: Record<StatusFilter, number> = {
     active: all.filter((u) => u.is_active).length,
     inactive: all.filter((u) => !u.is_active).length,
     all: all.length,
   };
-  // Deleted accounts are removed, so they never appear here. Deactivated
-  // accounts are Inactive and stay off this list until that filter is chosen.
+  // A finished deletion keeps the profile so old messages still show the
+  // name. Those rows, and ordinary deactivations, sit under Inactive.
   const shown = all.filter((u) =>
     status === "all" ? true : status === "inactive" ? !u.is_active : u.is_active,
   );
@@ -154,7 +165,7 @@ export default async function UsersPage({
                 )}
               </Td>
               <Td className="font-mono text-xs text-muted">
-                {usernames.get(u.id) ?? "—"}
+                {u.deletion_completed_at ? "removed" : (usernames.get(u.id) ?? "—")}
               </Td>
               <Td className="capitalize text-muted">{u.role === "under_agent" ? "under agent" : u.role === "owner" ? "owner" : u.role}</Td>
               <Td className="text-[12px] text-muted">
@@ -173,13 +184,21 @@ export default async function UsersPage({
                       u.is_active ? "bg-emerald-500" : "bg-line-strong"
                     }`}
                   />
-                  {u.is_active ? "Active" : "Inactive"}
+                  {u.is_active
+                    ? "Active"
+                    : u.deletion_completed_at
+                      ? "Deleted"
+                      : u.deletion_requested_at
+                        ? "Deletion requested"
+                        : "Inactive"}
                 </span>
               </Td>
               <Td>
                 {isAdmin ? (
                   <div className="flex items-center gap-4">
-                    {u.id === self.id ? (
+                    {u.deletion_completed_at ? (
+                      <span className="text-muted">Login removed</span>
+                    ) : u.id === self.id ? (
                       <span className="text-muted">You</span>
                     ) : (
                       <>
@@ -189,8 +208,20 @@ export default async function UsersPage({
                     )}
                     {/* Agent accounts are archived from the Agents page —
                         flipping them here would leave agents.status and the
-                        login state disagreeing. */}
-                    {u.role === "agent" ? (
+                        login state disagreeing. A deletion the person started
+                        is finished here, and it does not erase their messages. */}
+                    {u.deletion_completed_at ? null : u.deletion_requested_at &&
+                      u.id !== self.id ? (
+                      <ActionForm action={finishAccountDeletion}>
+                        <input type="hidden" name="user_id" value={u.id} />
+                        <button
+                          type="submit"
+                          className="font-medium text-red-600 hover:underline"
+                        >
+                          Finish deletion
+                        </button>
+                      </ActionForm>
+                    ) : u.role === "agent" ? (
                       <span className="text-muted">Manage on Agents</span>
                     ) : u.id === self.id ? null : u.is_active ? (
                       <ActionForm action={deactivateUser}>
@@ -213,15 +244,34 @@ export default async function UsersPage({
                         </button>
                       </ActionForm>
                     )}
-                    {u.id !== self.id && (
+                    {u.deletion_requested_at &&
+                      !u.deletion_completed_at &&
+                      u.id !== self.id && (
+                        <ActionForm action={reactivateUser}>
+                          <input type="hidden" name="user_id" value={u.id} />
+                          <input type="hidden" name="intent" value="cancel-deletion" />
+                          <button
+                            type="submit"
+                            className="font-medium text-brand-600 hover:underline"
+                          >
+                            Cancel deletion
+                          </button>
+                        </ActionForm>
+                      )}
+                    {u.id !== self.id && !u.deletion_requested_at && (
                       <DeleteUserButton userId={u.id} name={u.full_name} />
                     )}
                   </div>
-                ) : u.role === "assistant" && u.id !== self.id ? (
+                ) : u.role === "assistant" &&
+                  u.id !== self.id &&
+                  !u.deletion_requested_at ? (
                   // Managers get exactly one control: removing an assistant.
                   // The server re-checks this — the UI only decides what to
-                  // show.
+                  // show. A deletion the person started is finished by an admin
+                  // and keeps their messages.
                   <DeleteUserButton userId={u.id} name={u.full_name} />
+                ) : u.deletion_requested_at && !u.deletion_completed_at ? (
+                  <span className="text-muted">Waiting for an admin</span>
                 ) : (
                   <span className="text-muted">—</span>
                 )}

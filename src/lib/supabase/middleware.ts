@@ -4,7 +4,7 @@ import { sitePath } from "@/lib/site-url";
 
 // Everything else needs a session. /auth/signout is deliberately NOT
 // here: it runs with the (still valid) session it is about to clear.
-const PUBLIC_PATHS = ["/login"];
+const PUBLIC_PATHS = ["/login", "/privacy"];
 
 function isPublic(pathname: string) {
   // Bare "/" must be public too: PWABuilder's Windows packager loads the
