@@ -6,18 +6,24 @@ returns text
 language sql
 immutable
 as $$
+  -- Lower and fold ñ→n before stripping non-letters. Otherwise
+  -- "Quiñones" becomes "quiones" and never matches "Quinones".
   select regexp_replace(
-    lower(
-      regexp_replace(
+    replace(
+      lower(
         regexp_replace(
-          regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g'),
-          '\s+Group$',
-          '',
-          'i'
-        ),
-        '\s*\(\d+\)\s*$',
-        ''
-      )
+          regexp_replace(
+            regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g'),
+            '\s+Group$',
+            '',
+            'i'
+          ),
+          '\s*\(\d+\)\s*$',
+          ''
+        )
+      ),
+      'ñ',
+      'n'
     ),
     '[^a-z0-9 ]',
     '',
@@ -56,6 +62,13 @@ update public.appointments a
 set agent_name = private.canonical_appointment_agent(a.agent_name)
 where a.agent_name is not null
   and a.agent_name is distinct from private.canonical_appointment_agent(a.agent_name);
+
+-- Case-only leftovers (Seven/seven) with no CRM row: one title spelling.
+update public.appointments a
+set agent_name = initcap(lower(btrim(a.agent_name)))
+where a.agent_name is not null
+  and a.agent_name is distinct from initcap(lower(btrim(a.agent_name)))
+  and private.canonical_appointment_agent(a.agent_name) = a.agent_name;
 
 update public.messages m
 set body = private.appointment_body(a),

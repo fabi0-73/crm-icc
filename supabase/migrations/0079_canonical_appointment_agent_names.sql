@@ -6,19 +6,24 @@ returns text
 language sql
 immutable
 as $$
-  -- Lower first: stripping [^a-z0-9] before lower would delete capitals.
+  -- Lower and fold ñ→n before stripping non-letters. Capitals must be
+  -- lowered first; otherwise "Anthony" becomes "nthony".
   select regexp_replace(
-    lower(
-      regexp_replace(
+    replace(
+      lower(
         regexp_replace(
-          regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g'),
-          '\s+Group$',
-          '',
-          'i'
-        ),
-        '\s*\(\d+\)\s*$',
-        ''
-      )
+          regexp_replace(
+            regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g'),
+            '\s+Group$',
+            '',
+            'i'
+          ),
+          '\s*\(\d+\)\s*$',
+          ''
+        )
+      ),
+      'ñ',
+      'n'
     ),
     '[^a-z0-9 ]',
     '',
