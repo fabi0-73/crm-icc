@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -86,6 +86,7 @@ import { RoomSearch } from "@/components/RoomSearch";
 import { ReportForm } from "@/components/ReportForm";
 import { ReportTotals } from "@/components/ReportTotals";
 import { MessageReactions } from "@/components/MessageReactions";
+import { EmojiPicker } from "@/components/EmojiPicker";
 import { SeenByDialog } from "@/components/SeenByDialog";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import {
@@ -301,17 +302,38 @@ export function ChatRoom({
   // so the stream reserves its height as bottom padding and scroll padding —
   // otherwise the newest message would sit underneath it.
   const composerRef = useRef<HTMLDivElement>(null);
+  const composerRoRef = useRef<ResizeObserver | null>(null);
   const [composerH, setComposerH] = useState(0);
+  // Callback ref: the footer swaps between clock-pending / locked / composer
+  // nodes. A one-shot effect on [readOnly] left the observer on a detached
+  // node, so padding stayed too small and the last message hid under the bar.
+  const bindComposer = useCallback((node: HTMLDivElement | null) => {
+    composerRef.current = node;
+    if (composerRoRef.current) {
+      composerRoRef.current.disconnect();
+      composerRoRef.current = null;
+    }
+    if (!node) {
+      setComposerH(0);
+      return;
+    }
+    const measure = () => setComposerH(node.offsetHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(node);
+    composerRoRef.current = ro;
+  }, []);
   useEffect(() => {
-    const el = composerRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setComposerH(el.offsetHeight));
-    ro.observe(el);
-    setComposerH(el.offsetHeight);
-    return () => ro.disconnect();
-  }, [readOnly]);
+    return () => {
+      composerRoRef.current?.disconnect();
+      composerRoRef.current = null;
+    };
+  }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  /** Caret saved when the emoji picker opens (search autofocus steals focus). */
+  const emojiCaretRef = useRef<{ start: number; end: number } | null>(null);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const nearBottomRef = useRef(true);
   const didInitScrollRef = useRef(false);
@@ -320,6 +342,10 @@ export function ChatRoom({
   const lastCreatedAtRef = useRef<string | null>(
     initialMessages[initialMessages.length - 1]?.created_at ?? null,
   );
+  // Pin snapshot vs a newer local pin/unpin/edit, so a fetch that started
+  // earlier cannot paint over a row the live stream already replaced.
+  const remotePinsAtRef = useRef(0);
+  const localPinAtRef = useRef<Map<string, number>>(new Map());
   // #10 guard so an unknown-sender roster refresh fires once (debounced),
   // never in a loop even if the sender genuinely isn't in the room.
   const senderRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -373,6 +399,32 @@ export function ChatRoom({
         // produces one per recipient, so re-reading the roster each time
         // would be a query storm in a busy group.
         if (eventType === "UPDATE" && row.user_id) {
+          // History was cut while this room is open: drop anything now
+          // outside the window so it doesn't stay on screen until reload.
+          if (row.user_id === currentUserId && row.can_view_history_from) {
+            const cutoff = row.can_view_history_from;
+            const cutoffMs = new Date(cutoff).getTime();
+            if (Number.isFinite(cutoffMs)) {
+              setMessages((prev) => {
+                const next = prev.filter(
+                  (m) => new Date(m.created_at).getTime() >= cutoffMs,
+                );
+                return next.length === prev.length ? prev : next;
+              });
+              setRemotePins((prev) => {
+                const next = prev.filter(
+                  (m) => new Date(m.created_at).getTime() >= cutoffMs,
+                );
+                return next.length === prev.length ? prev : next;
+              });
+              if (
+                !lastCreatedAtRef.current ||
+                new Date(lastCreatedAtRef.current).getTime() < cutoffMs
+              ) {
+                lastCreatedAtRef.current = cutoff;
+              }
+            }
+          }
           const known = membersRef.current.some((m) => m.id === row.user_id);
           if (known) {
             setMembers((prev) =>
@@ -559,6 +611,7 @@ export function ChatRoom({
   // id. If the id isn't loaded yet (rare — an edit racing the insert), fall
   // back to appending so nothing is lost.
   const upsertMessage = useCallback((msg: Message) => {
+    localPinAtRef.current.set(msg.id, Date.now());
     setMessages((prev) => {
       const idx = prev.findIndex((m) => m.id === msg.id);
       if (idx === -1) {
@@ -571,6 +624,28 @@ export function ChatRoom({
       }
       const next = prev.slice();
       next[idx] = msg;
+      return next;
+    });
+    // Keep the pin snapshot aligned with live pin/unpin/delete, so the
+    // banner's server-row overlay doesn't restore a pin that just changed.
+    setRemotePins((prev) => {
+      const idx = prev.findIndex((m) => m.id === msg.id);
+      const stillPinned = Boolean(msg.pinned_at) && !msg.deleted_at;
+      if (!stillPinned) {
+        return idx === -1 ? prev : prev.filter((m) => m.id !== msg.id);
+      }
+      if (idx === -1) return [msg, ...prev];
+      const existing = prev[idx];
+      if (
+        existing.pinned_at === msg.pinned_at &&
+        existing.pinned_by === msg.pinned_by &&
+        existing.body === msg.body &&
+        existing.deleted_at === msg.deleted_at
+      ) {
+        return prev;
+      }
+      const next = prev.slice();
+      next[idx] = { ...existing, ...msg };
       return next;
     });
   }, []);
@@ -602,28 +677,64 @@ export function ChatRoom({
   // (re)joins, it pulls what it may have missed before marking the room
   // read. The same routine self-heals a tab whose socket dropped.
   const reconcile = useCallback(async () => {
+    // Read receipts / delivered stamps missed while the socket was down.
+    void refreshMembers();
     // Pins made while this tab was away arrive with no message insert, so
     // the pin list is re-read on the same schedule.
+    const pinsStarted = Date.now();
     void fetchPinnedMessages(supabase, roomId)
-      .then(setRemotePins)
+      .then((pins) => {
+        remotePinsAtRef.current = pinsStarted;
+        setRemotePins(pins);
+        const byId = new Map(pins.map((p) => [p.id, p]));
+        setMessages((prev) => {
+          let changed = false;
+          // 100 matches fetchPinnedMessages' cap. A short page is the full
+          // pin set, so a pin that disappeared while we were away can drop.
+          const listComplete = pins.length < 100;
+          const next = prev.map((m) => {
+            if ((localPinAtRef.current.get(m.id) ?? 0) > pinsStarted) return m;
+            const remote = byId.get(m.id);
+            if (remote?.pinned_at) {
+              if ((m.pinned_at ?? "") >= remote.pinned_at) return m;
+              changed = true;
+              return {
+                ...m,
+                pinned_at: remote.pinned_at,
+                pinned_by: remote.pinned_by,
+              };
+            }
+            if (listComplete && m.pinned_at) {
+              changed = true;
+              return { ...m, pinned_at: null, pinned_by: null };
+            }
+            return m;
+          });
+          return changed ? next : prev;
+        });
+      })
       .catch(() => {});
     try {
       // Page forward until caught up: a snapshot from a long-idle tab can
-      // be more than one fetch behind.
+      // be more than one fetch behind. The cursor has to move here —
+      // lastCreatedAtRef is also written inside setState, which has not
+      // flushed, so reading it each iteration would repeat the same page.
+      // upsert (not merge) so an existing id still picks up edits, deletes,
+      // and reactions that landed during the gap.
+      let after = lastCreatedAtRef.current;
       for (let page = 0; page < 5; page++) {
-        const newer = await fetchMessagesSince(
-          supabase,
-          roomId,
-          lastCreatedAtRef.current,
-        );
-        newer.forEach(mergeMessage);
+        const newer = await fetchMessagesSince(supabase, roomId, after);
+        newer.forEach(upsertMessage);
+        if (newer.length === 0) break;
+        after = newer[newer.length - 1].created_at;
+        lastCreatedAtRef.current = after;
         if (newer.length < 100) break;
       }
       if (!readOnly) await markRoomRead(roomId);
     } catch {
       // ignore transient network errors
     }
-  }, [supabase, roomId, mergeMessage, readOnly]);
+  }, [supabase, roomId, upsertMessage, readOnly, refreshMembers]);
 
   // A re-render with a newer snapshot (revalidatePath after a membership
   // change) merges rather than replaces, so live messages survive.
@@ -706,11 +817,31 @@ export function ChatRoom({
 
   const scrollToBottom = useCallback((smooth: boolean) => {
     setUnseenBelow(0);
-    bottomRef.current?.scrollIntoView({
-      behavior: smooth ? "smooth" : "auto",
-      block: "end",
-    });
+    const el = streamRef.current;
+    if (!el) return;
+    // Prefer scrollTop on the stream itself. scrollIntoView on bottomRef
+    // can stop short when paddingBottom / nested layout is still settling.
+    const top = el.scrollHeight;
+    if (smooth) el.scrollTo({ top, behavior: "smooth" });
+    else el.scrollTop = top;
+    nearBottomRef.current = true;
+    setShowJump(false);
   }, []);
+
+  // When the floating composer height changes (mount, reply bar, keyboard
+  // safe-area, clock banner → real composer), re-pin to the bottom if the
+  // reader was already there — otherwise the last bubble sits under the bar.
+  useEffect(() => {
+    if (!composerH) return;
+    const el = streamRef.current;
+    if (!el) return;
+    if (!didInitScrollRef.current || nearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      didInitScrollRef.current = true;
+      nearBottomRef.current = true;
+      setShowJump(false);
+    }
+  }, [composerH]);
 
   // First paint lands at the bottom instantly; afterwards only follow
   // new messages when the reader is already near the bottom (or the
@@ -725,7 +856,7 @@ export function ChatRoom({
     }
     const last = messages[messages.length - 1];
     if (nearBottomRef.current || last?.sender_id === currentUserId) {
-      scrollToBottom(true);
+      scrollToBottom(false);
     }
   }, [messages, currentUserId, scrollToBottom]);
 
@@ -915,6 +1046,26 @@ export function ChatRoom({
     });
   }
 
+  function insertEmoji(emoji: string) {
+    const ta = taRef.current;
+    const saved = emojiCaretRef.current;
+    const start = saved?.start ?? ta?.selectionStart ?? body.length;
+    const end = saved?.end ?? ta?.selectionEnd ?? start;
+    emojiCaretRef.current = null;
+    const next = body.slice(0, start) + emoji + body.slice(end);
+    if (next.length > MAX_MESSAGE_CHARS) return;
+    setBody(next);
+    const caret = start + emoji.length;
+    requestAnimationFrame(() => {
+      const el = taRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(caret, caret);
+        autoresize();
+      }
+    });
+  }
+
   // Only report ids whose "@Name" text still survives at send time — a
   // recorded mention whose text was deleted before sending is dropped.
   function collectMentions(text: string): string[] {
@@ -1016,14 +1167,14 @@ export function ChatRoom({
   // ── send (text / staged file share the composer) ────────────
   function submit(e: React.FormEvent | React.KeyboardEvent) {
     e.preventDefault();
-    if (assistantLocked || sending || voiceBusy) return;
+    if (composerBlocked || sending || voiceBusy) return;
     if (staged.length > 0) void sendStaged();
     else void sendText();
   }
 
   async function sendText() {
     const text = body.trim();
-    if (assistantLocked || !text || sending) return;
+    if (composerBlocked || !text || sending) return;
     if (text.length > MAX_MESSAGE_CHARS) {
       setError(
         `Messages are limited to ${MAX_MESSAGE_CHARS} characters (yours is ${text.length}).`,
@@ -1064,7 +1215,7 @@ export function ChatRoom({
   }
 
   async function sendStaged() {
-    if (assistantLocked || staged.length === 0 || sending) return;
+    if (composerBlocked || staged.length === 0 || sending) return;
     setSending(true);
     setError(null);
 
@@ -1131,7 +1282,7 @@ export function ChatRoom({
   }
 
   async function sendVoice(file: File, duration: number) {
-    if (assistantLocked) return;
+    if (composerBlocked) return;
     const blocked = rejectFile(file);
     if (blocked) {
       setError(blocked);
@@ -1215,13 +1366,32 @@ export function ChatRoom({
   }
 
   // Pinned messages, newest pin first: every pin in the room, not just the
-  // ones in the loaded window. The loaded copy of a message wins over the
-  // fetched one, so pins and unpins riding the realtime UPDATE stream (the
-  // same path as edits) show for everyone at once.
+  // loaded window. Start from the loaded copy, then overlay the server pin
+  // row when its pinned_at is newer so a pin made during a gap is not hidden
+  // by a stale cached pinned_at. A newer local pin is left as-is.
   const pinnedMessages = useMemo(() => {
     const byId = new Map<string, Message>();
-    remotePins.forEach((m) => byId.set(m.id, m));
     messages.forEach((m) => byId.set(m.id, m));
+    remotePins.forEach((m) => {
+      const cached = byId.get(m.id);
+      if (!cached) {
+        byId.set(m.id, m);
+        return;
+      }
+      if ((localPinAtRef.current.get(m.id) ?? 0) > remotePinsAtRef.current) {
+        return;
+      }
+      const remoteAt = m.pinned_at ?? "";
+      const cachedAt = cached.pinned_at ?? "";
+      if (remoteAt < cachedAt) return;
+      byId.set(m.id, {
+        ...cached,
+        pinned_at: m.pinned_at,
+        pinned_by: m.pinned_by,
+        body: m.body,
+        deleted_at: cached.deleted_at ?? m.deleted_at,
+      });
+    });
     return [...byId.values()]
       .filter((m) => m.pinned_at && !m.deleted_at)
       .sort((a, b) => (b.pinned_at ?? "").localeCompare(a.pinned_at ?? ""));
@@ -1258,10 +1428,73 @@ export function ChatRoom({
   const showClock =
     roomType === "agent_workspace" &&
     (currentUserRole === "assistant" || currentUserRole === "manager");
-  const [clockedIn, setClockedIn] = useState(true);
-  /** Assistants only: clocked out removes the composer in agent groups. */
+  /** null until AgentGroupClockBar finishes its first load (no composer flash). */
+  const [clockedIn, setClockedIn] = useState<boolean | null>(
+    showClock ? null : true,
+  );
+  /** Manager/Admin grant: type while still clocked out (does not clock in). */
+  const [typingAccess, setTypingAccess] = useState(false);
+  /** Assistants only: clocked out removes the composer unless typing access. */
   const assistantLocked =
-    showClock && currentUserRole === "assistant" && !clockedIn;
+    showClock &&
+    currentUserRole === "assistant" &&
+    clockedIn === false &&
+    !typingAccess;
+  const clockPending =
+    showClock && currentUserRole === "assistant" && clockedIn === null;
+  const composerBlocked = assistantLocked || clockPending;
+
+  useEffect(() => {
+    if (roomType !== "agent_workspace" || currentUserRole !== "assistant") {
+      setTypingAccess(false);
+      return;
+    }
+    let cancelled = false;
+    let channel: RealtimeChannel | null = null;
+    const client = createClient();
+
+    void (async () => {
+      const { data } = await client.rpc("get_my_typing_access", {
+        p_room: roomId,
+      });
+      if (cancelled) return;
+      setTypingAccess(data === true);
+
+      await ensureRealtimeAuth(client);
+      if (cancelled) return;
+      channel = client
+        .channel(`my-typing-access-${roomId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "assistant_typing_access",
+            filter: `user_id=eq.${currentUserId}`,
+          },
+          (payload) => {
+            const row = (payload.new ?? payload.old) as {
+              room_id?: string;
+            } | null;
+            if (row?.room_id && row.room_id !== roomId) return;
+            if (payload.eventType === "DELETE") {
+              // Only clear when this room's grant is removed.
+              const old = payload.old as { room_id?: string } | null;
+              if (old?.room_id && old.room_id !== roomId) return;
+              setTypingAccess(false);
+              return;
+            }
+            setTypingAccess(true);
+          },
+        )
+        .subscribe();
+    })();
+
+    return () => {
+      cancelled = true;
+      if (channel) void client.removeChannel(channel);
+    };
+  }, [roomId, roomType, currentUserRole, currentUserId]);
 
   async function togglePin(msg: Message) {
     if (actionBusy) return;
@@ -1405,7 +1638,7 @@ export function ChatRoom({
         {canOpenAppointments && (
           <Link
             href={`/rooms/${roomId}/appointments`}
-            className="flex h-10 shrink-0 items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold text-brand-700 hover:bg-mist active:bg-mist dark:text-brand-300"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-brand-700 hover:bg-mist active:bg-mist dark:text-brand-300 sm:w-auto sm:gap-1 sm:px-2.5 sm:text-[13px] sm:font-semibold"
             aria-label="Appointments"
             title={
               appointmentCount != null
@@ -1415,7 +1648,7 @@ export function ChatRoom({
           >
             <CalendarDays className="size-5" />
             {appointmentCount != null && (
-              <span className="tabular-nums">{appointmentCount}</span>
+              <span className="hidden tabular-nums sm:inline">{appointmentCount}</span>
             )}
           </Link>
         )}
@@ -1455,7 +1688,7 @@ export function ChatRoom({
                   <button
                     type="button"
                     onClick={() => jumpToMessage(m.id)}
-                    className="min-w-0 flex-1 truncate text-left text-[13px] text-amber-950 hover:underline"
+                    className="min-w-0 flex-1 truncate text-left text-[13px] text-amber-950 hover:underline dark:text-amber-100"
                     title="Jump to this message"
                   >
                     <span className="font-medium">
@@ -1519,18 +1752,23 @@ export function ChatRoom({
           className="relative h-full overflow-y-auto overscroll-contain px-3 py-3 sm:px-6"
           style={
             composerH
-              ? { paddingBottom: composerH + 12, scrollPaddingBottom: composerH }
+              ? {
+                  // Extra slack so the last bubble clears the glass composer
+                  // (shadow / safe-area) when scrolled fully down.
+                  paddingBottom: composerH + 20,
+                  scrollPaddingBottom: composerH + 8,
+                }
               : undefined
           }
         >
           <div className="mx-auto w-full max-w-3xl">
           {ownMessagesOnly &&
             !readOnly &&
-            currentUserRole !== "admin" &&
+            !hasAdminPowers(currentUserRole) &&
             currentUserRole !== "manager" && (
               // Without this, 36 people open the room, find every colleague's
               // message gone, and report it as lost data.
-              <p className="mx-auto mb-3 max-w-md rounded-xl bg-brand-50 px-3 py-2 text-center text-[12px] leading-snug text-brand-700">
+              <p className="mx-auto mb-3 max-w-md rounded-xl bg-brand-50 px-3 py-2 text-center text-[12px] leading-snug text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">
                 Only you, managers and administrators can see what you post
                 here. Other people&apos;s messages are hidden from you, and
                 yours from them.
@@ -1801,7 +2039,7 @@ export function ChatRoom({
 
       {dmBlocked && !readOnly && (
         <div
-          ref={composerRef}
+          ref={bindComposer}
           className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
         >
           <p className="glass mx-auto w-full max-w-3xl rounded-2xl px-4 py-3 text-center text-[13px] text-muted">
@@ -1811,21 +2049,33 @@ export function ChatRoom({
         </div>
       )}
 
-      {assistantLocked && !readOnly && (
+      {clockPending && !readOnly && (
         <div
-          ref={composerRef}
+          ref={bindComposer}
           className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
         >
           <p className="glass mx-auto w-full max-w-3xl rounded-2xl px-4 py-3 text-center text-[13px] text-muted">
-            You&apos;re clocked out. Press Clocking in! to type in this group.
+            Loading clock…
+          </p>
+        </div>
+      )}
+
+      {assistantLocked && !readOnly && (
+        <div
+          ref={bindComposer}
+          className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
+        >
+          <p className="glass mx-auto w-full max-w-3xl rounded-2xl px-4 py-3 text-center text-[13px] text-muted">
+            You&apos;re clocked out. Press Clocking in! to type in this group, or
+            ask a manager to allow typing while clocked out.
           </p>
         </div>
       )}
 
       {/* ── Composer (hidden for a read-only admin preview) ────── */}
-      {!readOnly && !dmBlocked && !assistantLocked && (
+      {!readOnly && !dmBlocked && !assistantLocked && !clockPending && (
       <div
-        ref={composerRef}
+        ref={bindComposer}
         className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
       >
         {error && (
@@ -1956,6 +2206,18 @@ export function ChatRoom({
           >
             <Paperclip className="size-[21px]" />
           </button>
+          <EmojiPicker
+            disabled={sending || voiceBusy}
+            onBeforeOpen={() => {
+              const ta = taRef.current;
+              if (!ta) return;
+              emojiCaretRef.current = {
+                start: ta.selectionStart ?? body.length,
+                end: ta.selectionEnd ?? body.length,
+              };
+            }}
+            onPick={insertEmoji}
+          />
           {voiceBusy ? null : (
           <div className="glass relative flex min-h-11 flex-1 items-end rounded-[22px] px-4 py-2.5 transition-[border-color] focus-within:!border-brand-400/70">
             <MentionPopup
@@ -2465,8 +2727,8 @@ function Bubble({
       onClick={onJumpToReply}
       className={`mb-1 block w-full truncate rounded-lg border-l-2 px-2 py-1 text-left text-[12px] ${
         mine
-          ? "border-white/50 bg-white/10 text-white/85"
-          : "border-brand-400 bg-brand-50/70 text-muted"
+          ? "border-brand-400/60 bg-paper text-ink shadow-sm ring-1 ring-line/60"
+          : "border-brand-400 bg-brand-50/70 text-muted dark:bg-brand-900/30 dark:text-ink-soft"
       }`}
     >
       <span className="font-semibold">{repliedAuthor}</span>
@@ -2475,29 +2737,42 @@ function Bubble({
     </button>
   ) : null;
 
-  const edited = msg.edited_at ? (
-    <span
-      className={`ml-1.5 align-baseline text-[10.5px] ${
-        mine ? "text-white/70" : "text-muted"
-      }`}
-    >
-      (edited)
-    </span>
-  ) : null;
+  // Outside the colored bubble (voice/media) these must stay readable on
+  // the stream; inside text bubbles they keep the bubble contrast.
+  const metaOnBubble = (onBubble: boolean) =>
+    onBubble
+      ? mine
+        ? "text-white/70 dark:text-ink/70"
+        : "text-muted"
+      : "text-muted";
+  const pinOnBubble = (onBubble: boolean) =>
+    onBubble
+      ? mine
+        ? "text-white/80 dark:text-ink/80"
+        : "text-amber-700 dark:text-amber-300"
+      : "text-amber-700 dark:text-amber-300";
+
+  const editedMark = (onBubble: boolean) =>
+    msg.edited_at ? (
+      <span
+        className={`ml-1.5 align-baseline text-[10.5px] ${metaOnBubble(onBubble)}`}
+      >
+        (edited)
+      </span>
+    ) : null;
 
   // Marks a pinned message in the stream itself, so it's identifiable
   // without cross-referencing the banner.
-  const pinMark = msg.pinned_at ? (
-    <span
-      className={`ml-1.5 inline-flex items-center gap-0.5 align-baseline text-[10.5px] font-medium ${
-        mine ? "text-white/80" : "text-amber-700 dark:text-amber-300"
-      }`}
-      title="Pinned"
-    >
-      <Pin className="size-[11px]" />
-      Pinned
-    </span>
-  ) : null;
+  const pinMarkEl = (onBubble: boolean) =>
+    msg.pinned_at ? (
+      <span
+        className={`ml-1.5 inline-flex items-center gap-0.5 align-baseline text-[10.5px] font-medium ${pinOnBubble(onBubble)}`}
+        title="Pinned"
+      >
+        <Pin className="size-[11px]" />
+        Pinned
+      </span>
+    ) : null;
 
   const shape = mine
     ? `rounded-2xl ${tail ? "rounded-br-md" : ""}`
@@ -2527,10 +2802,10 @@ function Bubble({
           surface={surface}
           sign={sign}
         />
-        {(edited || pinMark) && (
+        {(msg.edited_at || msg.pinned_at) && (
           <div className="mt-0.5 px-1">
-            {edited}
-            {pinMark}
+            {editedMark(false)}
+            {pinMarkEl(false)}
           </div>
         )}
       </div>
@@ -2545,14 +2820,14 @@ function Bubble({
       // the <p> early and the page no longer matches what React drew.
       <div className="mt-1 select-text whitespace-pre-wrap break-words px-1 text-[14px] text-ink">
         {renderBody(caption, msg, mentionMap, false)}
-        {edited}
-        {pinMark}
+        {editedMark(false)}
+        {pinMarkEl(false)}
       </div>
     ) : (
-      (edited || pinMark) && (
+      (msg.edited_at || msg.pinned_at) && (
         <div className="mt-0.5 px-1">
-          {edited}
-          {pinMark}
+          {editedMark(false)}
+          {pinMarkEl(false)}
         </div>
       )
     );
@@ -2608,8 +2883,8 @@ function Bubble({
         {/* A <div>, not a <p>: see the caption above. */}
         <div className="select-text whitespace-pre-wrap break-words text-[15px] leading-relaxed">
           {renderBody(msg.body, msg, mentionMap, mine)}
-          {edited}
-          {pinMark}
+          {editedMark(true)}
+          {pinMarkEl(true)}
         </div>
       </div>
     </div>

@@ -109,12 +109,12 @@ function RoomRow({ room, active }: { room: MyRoom; active: boolean }) {
               e.stopPropagation();
               void setPinned(room.room_id, !pinned);
             }}
-            className={`rounded p-0.5 ${active ? "text-white/80 hover:bg-white/15" : "text-white/40 hover:bg-white/10 hover:text-white"}`}
+            className={`flex h-8 w-8 items-center justify-center rounded-md ${active ? "text-white/80 hover:bg-white/15" : "text-white/40 hover:bg-white/10 hover:text-white"}`}
           >
             {pinned ? (
-              <Pin className="size-3 fill-current" />
+              <Pin className="size-3.5 fill-current" />
             ) : (
-              <PinOff className="size-3 opacity-70" />
+              <PinOff className="size-3.5 opacity-70" />
             )}
           </button>
         )}
@@ -196,7 +196,10 @@ export function Sidebar({ profile }: { profile: Profile }) {
           <Search className="size-4 shrink-0" />
           <span className="flex-1 text-left">Search</span>
           <span className="shrink-0 rounded border border-white/20 px-1 text-[10px] text-white/40">
-            ⌘K
+            {typeof navigator !== "undefined" &&
+            /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+              ? "⌘K"
+              : "Ctrl+K"}
           </span>
         </button>
         <AssistantStatusBoard dark />

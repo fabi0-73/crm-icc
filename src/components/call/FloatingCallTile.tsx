@@ -5,7 +5,6 @@ import { Avatar } from "@/components/Avatar";
 import { useCall } from "@/components/call/CallProvider";
 import { useDuration } from "@/components/call/useDuration";
 import { SharingPanel } from "@/components/call/SharingPanel";
-import { ScreenshareIdleNotices } from "@/components/presence/ScreenshareIdleNotices";
 import {
   CamIcon,
   CamOffIcon,
@@ -203,7 +202,6 @@ export function FloatingCallTile() {
       style={pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto" } : undefined}
       className="fixed right-3 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-[115] w-60 touch-none select-none overflow-hidden rounded-xl bg-ink text-white shadow-lift ring-1 ring-white/10 sm:right-4 sm:bottom-4 sm:w-64"
     >
-      <ScreenshareIdleNotices compact />
       <button
         type="button"
         data-drag-handle
@@ -322,7 +320,7 @@ export function FloatingCallTile() {
           type="button"
           onClick={toggleMic}
           className={`flex h-9 w-9 items-center justify-center rounded-full ${
-            muted ? "bg-white text-ink" : "bg-white/15 hover:bg-white/25"
+            muted ? "bg-white text-[#1c1d21]" : "bg-white/15 hover:bg-white/25"
           }`}
           aria-label={muted ? "Unmute" : "Mute"}
           aria-pressed={muted}
@@ -334,7 +332,7 @@ export function FloatingCallTile() {
             type="button"
             onClick={toggleCam}
             className={`flex h-9 w-9 items-center justify-center rounded-full ${
-              camOff ? "bg-white text-ink" : "bg-white/15 hover:bg-white/25"
+              camOff ? "bg-white text-[#1c1d21]" : "bg-white/15 hover:bg-white/25"
             }`}
             aria-label={camOff ? "Camera on" : "Camera off"}
             aria-pressed={camOff}
@@ -347,7 +345,7 @@ export function FloatingCallTile() {
             type="button"
             onClick={() => void toggleScreenShare()}
             className={`flex h-9 w-9 items-center justify-center rounded-full ${
-              sharing ? "bg-white text-ink" : "bg-white/15 hover:bg-white/25"
+              sharing ? "bg-white text-[#1c1d21]" : "bg-white/15 hover:bg-white/25"
             }`}
             aria-label={sharing ? "Stop sharing" : "Share screen"}
             aria-pressed={sharing}

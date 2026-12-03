@@ -34,6 +34,11 @@ export default async function AgentGroupAppointmentsPage({
     .maybeSingle<{ id: string; name: string; type: string }>();
   if (!room || room.type !== "agent_workspace") notFound();
 
+  const canExport =
+    profile.role === "admin" ||
+    profile.role === "owner" ||
+    profile.role === "manager";
+
   return (
     <div className="h-full overflow-y-auto bg-paper">
       <div className="border-b border-line px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
@@ -45,13 +50,16 @@ export default async function AgentGroupAppointmentsPage({
         </Link>
         <h1 className="mt-1 text-lg font-semibold text-ink">Appointments</h1>
         <p className="text-[13px] text-muted">
-          Filter by period, then download Excel or CSV.
+          {canExport
+            ? "Filter by period, then download Excel or CSV."
+            : "Filter by period to review appointments."}
         </p>
       </div>
 
       <AgentGroupAppointments
         roomId={roomId}
         canComment={profile.role === "assistant"}
+        canExport={canExport}
       />
     </div>
   );

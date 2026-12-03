@@ -19,6 +19,7 @@ import { Avatar } from "@/components/Avatar";
 import { publicDisplayName } from "@/lib/display-name";
 import { PresenceDot } from "@/components/PresenceDot";
 import { AssistantStatusControl } from "@/components/AssistantStatusControl";
+import { AssistantStatusBoard } from "@/components/AssistantStatusBoard";
 import {
   Drawer,
   DrawerContent,
@@ -193,6 +194,14 @@ export function MobileTabBar({ profile }: { profile: Profile }) {
               <div className="mt-2 rounded-2xl border border-line bg-paper p-3">
                 <p className="mb-2 text-[12px] font-medium text-muted">Your status</p>
                 <AssistantStatusControl />
+              </div>
+            )}
+
+            {(profile.role === "admin" ||
+              profile.role === "owner" ||
+              profile.role === "manager") && (
+              <div className="mt-2">
+                <AssistantStatusBoard />
               </div>
             )}
 

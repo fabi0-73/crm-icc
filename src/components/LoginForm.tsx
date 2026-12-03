@@ -28,7 +28,7 @@ export function LoginForm({
     <form action={action} className="space-y-4">
       <input type="hidden" name="next" value={next} />
       {banner && (
-        <p className="rounded-lg bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+        <p className="rounded-lg bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
           {banner}
         </p>
       )}

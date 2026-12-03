@@ -9,11 +9,12 @@ import { toCsv } from "@/lib/csv";
  * and `to`, YYYY-MM-DD). The Excel file has a second sheet with each
  * dialer's total over the same days.
  *
- * Runs as the signed-in person: appointments_export returns only their own
- * appointments, or everyone's for an admin or manager, so this route adds
- * no rule of its own.
+ * Agent-group rooms: only managers, admins, and owners may export.
+ * Other appointment rooms keep the RPC's own visibility rules.
  */
 export const dynamic = "force-dynamic";
+
+const AGENT_GROUP_EXPORT_ROLES = new Set(["admin", "owner", "manager"]);
 
 const PERIODS = new Set(["today", "week", "month", "all"]);
 
@@ -30,7 +31,21 @@ type Row = {
   from_day: string;
   to_day: string;
   status: string | null;
+  /** Present once the export RPC returns it; older functions omit it. */
+  status_comment?: string | null;
+  /** Account name of the person who booked the appointment. */
+  posted_by?: string | null;
+  /** Live name shown in the agent-group list, when the RPC includes it. */
+  booked_by?: string | null;
 };
+
+/** Stored dialer name, plus the names the list actually shows. */
+function dialerLabels(r: Row): string[] {
+  const labels = [r.dialer_name];
+  if (r.booked_by) labels.push(r.booked_by);
+  if (r.posted_by) labels.push(r.posted_by);
+  return labels;
+}
 
 /** "2026-10-02" as a date cell, kept on that calendar day. */
 const day = (iso: string): Cell => new Date(`${iso}T00:00:00Z`);
@@ -61,6 +76,29 @@ export async function GET(request: Request) {
   } = await supabase.auth.getUser();
   if (!user) return new Response("Sign in first", { status: 401 });
 
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .maybeSingle<{ role: string }>();
+  if (!profile) return new Response("Sign in first", { status: 401 });
+
+  const { data: roomRow } = await supabase
+    .from("rooms")
+    .select("type")
+    .eq("id", room)
+    .maybeSingle<{ type: string }>();
+  if (!roomRow) return new Response("Not found", { status: 404 });
+
+  if (
+    roomRow.type === "agent_workspace" &&
+    !AGENT_GROUP_EXPORT_ROLES.has(profile.role)
+  ) {
+    return new Response("Only managers, admins, and owners can export.", {
+      status: 403,
+    });
+  }
+
   const { data, error } = ranged
     ? await supabase.rpc("appointments_export_range", {
         p_room: room,
@@ -77,7 +115,9 @@ export async function GET(request: Request) {
   const agent = url.searchParams.get("agent");
   const dialer = url.searchParams.get("dialer");
   const rows = ((data ?? []) as Row[]).filter(
-    (r) => (!agent || r.agent_name === agent) && (!dialer || r.dialer_name === dialer),
+    (r) =>
+      (!agent || r.agent_name === agent) &&
+      (!dialer || dialerLabels(r).includes(dialer)),
   );
   // Named in the file, without characters a file name can't hold.
   const filterTag = [dialer, agent]
@@ -97,6 +137,7 @@ export async function GET(request: Request) {
     { header: "Data e takimit", width: 14 },
     { header: "Ora e takimit", width: 14 },
     { header: "Status", width: 14 },
+    { header: "Status note", width: 28 },
   ];
   const cells: Cell[][] = rows.map((r) => [
     day(r.shift_day),
@@ -108,6 +149,7 @@ export async function GET(request: Request) {
     day(r.appt_date),
     clock(r.appt_time, r.appt_tz),
     r.status ?? "",
+    r.status_comment ?? "",
   ]);
 
   const first = rows[0];

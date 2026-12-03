@@ -88,7 +88,9 @@ export default async function UsersPage({
   );
 
   if (error) {
-    return <div className="p-6 text-sm text-red-600">{error.message}</div>;
+    return (
+      <div className="p-6 text-sm text-red-600 dark:text-red-400">{error.message}</div>
+    );
   }
 
   const all = users ?? [];
@@ -168,7 +170,7 @@ export default async function UsersPage({
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      u.is_active ? "bg-emerald-500" : "bg-slate-300"
+                      u.is_active ? "bg-emerald-500" : "bg-line-strong"
                     }`}
                   />
                   {u.is_active ? "Active" : "Inactive"}
@@ -228,7 +230,7 @@ export default async function UsersPage({
           ))}
           {shown.length === 0 && (
             <tr>
-              <td colSpan={5} className="px-4 py-10 text-center text-sm text-muted">
+              <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted">
                 {status === "inactive" ? "No inactive accounts." : "No accounts."}
               </td>
             </tr>

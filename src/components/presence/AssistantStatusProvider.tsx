@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { ensureRealtimeAuth } from "@/lib/supabase/realtime";
+import { markStatusJustSet } from "@/lib/assistant-offline";
 import type { Role } from "@/lib/types";
 
 export type AssistantStatusValue = "working" | "break" | "off_work";
@@ -178,6 +179,8 @@ export function AssistantStatusProvider({
       setBusy(true);
       setLastError(null);
       const prev = myStatusRef.current;
+      // Skip offline beacon races right after a manual click (reload/deploy).
+      markStatusJustSet();
       setMyStatusState(
         rowFrom(
           {

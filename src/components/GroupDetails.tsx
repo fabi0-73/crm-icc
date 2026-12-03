@@ -39,6 +39,8 @@ import {
   setRoomMemberRole,
 } from "@/app/actions/rooms";
 import { DeleteAgentChatHistoryButton } from "@/components/DeleteAgentChatHistoryButton";
+import { AssistantTypingAccessButton } from "@/components/AssistantTypingAccessButton";
+import { ensureRealtimeAuth } from "@/lib/supabase/realtime";
 import type { Profile, RoomMemberRole, RoomMemberView, RoomType } from "@/lib/types";
 
 type Candidate = Pick<Profile, "id" | "full_name" | "public_name" | "role">;
@@ -108,6 +110,10 @@ export function GroupDetails({
   const settingsModal = useModal();
   const [aliasFor, setAliasFor] = useState<RoomMemberView | null>(null);
   const [msgBusy, setMsgBusy] = useState<string | null>(null);
+  /** Assistants in this agent group who may type while clocked out. */
+  const [typingAccess, setTypingAccess] = useState<Set<string>>(() => new Set());
+  const canGrantTyping =
+    roomType === "agent_workspace" && appManager;
 
   async function messageMember(m: RoomMemberView) {
     if (msgBusy) return;
@@ -121,6 +127,61 @@ export function GroupDetails({
     }
     router.push(`/rooms/${res.roomId}`);
   }
+
+  useEffect(() => {
+    if (!canGrantTyping) {
+      setTypingAccess(new Set());
+      return;
+    }
+    const supabase = createClient();
+    let cancelled = false;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    void (async () => {
+      const { data } = await supabase.rpc("list_room_typing_access", {
+        p_room: roomId,
+      });
+      if (cancelled) return;
+      setTypingAccess(
+        new Set(
+          ((data ?? []) as { user_id: string }[]).map((row) => row.user_id),
+        ),
+      );
+
+      await ensureRealtimeAuth(supabase);
+      if (cancelled) return;
+      channel = supabase
+        .channel(`typing-access-${roomId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "assistant_typing_access",
+            filter: `room_id=eq.${roomId}`,
+          },
+          (payload) => {
+            const row = (payload.new ?? payload.old) as {
+              user_id?: string;
+            } | null;
+            const userId = row?.user_id;
+            if (!userId) return;
+            setTypingAccess((prev) => {
+              const next = new Set(prev);
+              if (payload.eventType === "DELETE") next.delete(userId);
+              else next.add(userId);
+              return next;
+            });
+          },
+        )
+        .subscribe();
+    })();
+
+    return () => {
+      cancelled = true;
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [canGrantTyping, roomId]);
 
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -272,6 +333,24 @@ export function GroupDetails({
                   ? () => void messageMember(m)
                   : undefined
               }
+              typingAllowed={
+                canGrantTyping && m.role === "assistant"
+                  ? typingAccess.has(m.id)
+                  : undefined
+              }
+              onTypingAllowedChange={
+                canGrantTyping && m.role === "assistant"
+                  ? (next) => {
+                      setTypingAccess((prev) => {
+                        const copy = new Set(prev);
+                        if (next) copy.add(m.id);
+                        else copy.delete(m.id);
+                        return copy;
+                      });
+                    }
+                  : undefined
+              }
+              roomId={roomId}
             />
           ))}
         </ul>
@@ -279,23 +358,25 @@ export function GroupDetails({
         {canLeave && (
           <div className="border-t border-line p-3">
             {confirmLeave ? (
-              <div className="flex items-center gap-2">
-                <span className="flex-1 text-sm text-ink">Leave this group?</span>
-                <button
-                  type="button"
-                  onClick={() => setConfirmLeave(false)}
-                  className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-mist"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={onLeave}
-                  disabled={busy === "leave"}
-                  className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:brightness-110 disabled:opacity-50"
-                >
-                  {busy === "leave" ? "Leaving…" : "Leave"}
-                </button>
+              <div className="flex flex-col gap-2">
+                <span className="text-sm text-ink">Leave this group?</span>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmLeave(false)}
+                    className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-mist"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onLeave}
+                    disabled={busy === "leave"}
+                    className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:brightness-110 disabled:opacity-50"
+                  >
+                    {busy === "leave" ? "Leaving…" : "Leave"}
+                  </button>
+                </div>
               </div>
             ) : (
               <button
@@ -312,25 +393,27 @@ export function GroupDetails({
         {canDelete && (
           <div className="border-t border-line p-3">
             {confirmDelete ? (
-              <div className="flex items-center gap-2">
-                <span className="flex-1 text-sm text-ink">
+              <div className="flex flex-col gap-2">
+                <span className="text-sm text-ink">
                   Delete this group for everyone? This can’t be undone.
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-mist"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={onDelete}
-                  disabled={busy === "delete"}
-                  className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:brightness-110 disabled:opacity-50"
-                >
-                  {busy === "delete" ? "Deleting…" : "Delete"}
-                </button>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-mist"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDelete}
+                    disabled={busy === "delete"}
+                    className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:brightness-110 disabled:opacity-50"
+                  >
+                    {busy === "delete" ? "Deleting…" : "Delete"}
+                  </button>
+                </div>
               </div>
             ) : (
               <button
@@ -402,6 +485,9 @@ function MemberItem({
   onSetAlias,
   onMessage,
   showWorkStatus,
+  roomId,
+  typingAllowed,
+  onTypingAllowedChange,
 }: {
   member: RoomMemberView;
   self: boolean;
@@ -415,6 +501,10 @@ function MemberItem({
   /** Under agent: open a private chat with the group's agent. */
   onMessage?: () => void;
   showWorkStatus?: boolean;
+  roomId: string;
+  /** Undefined = control hidden. */
+  typingAllowed?: boolean;
+  onTypingAllowedChange?: (next: boolean) => void;
 }) {
   const online = useIsOnline(member.id);
   const shownName = publicDisplayName(member);
@@ -453,6 +543,7 @@ function MemberItem({
           {onSetAlias && member.room_alias && (
             <> · {publicDisplayName({ ...member, room_alias: null })}</>
           )}
+          {typingAllowed ? " · typing allowed" : null}
         </p>
       </div>
 
@@ -477,6 +568,15 @@ function MemberItem({
         >
           Set name
         </button>
+      )}
+
+      {typingAllowed !== undefined && onTypingAllowedChange && (
+        <AssistantTypingAccessButton
+          roomId={roomId}
+          userId={member.id}
+          allowed={typingAllowed}
+          onChange={onTypingAllowedChange}
+        />
       )}
 
       {canManage && !self && (

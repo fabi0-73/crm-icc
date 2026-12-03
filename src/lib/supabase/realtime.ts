@@ -145,6 +145,31 @@ export function subscribeToMyMembershipChanges(
     .subscribe();
 }
 
+/**
+ * This user's mute rows (room or person). A separate channel from the
+ * room socket, so it does not rejoin the channel typing broadcasts use.
+ * The table must be in the supabase_realtime publication.
+ */
+export function subscribeToMyMuteChanges(
+  supabase: SupabaseClient,
+  userId: string,
+  onChange: () => void,
+): RealtimeChannel {
+  return supabase
+    .channel(`notification_mutes:${userId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "notification_mutes",
+        filter: `user_id=eq.${userId}`,
+      },
+      () => onChange(),
+    )
+    .subscribe();
+}
+
 /** Global INSERT listener for room-list unread badges. */
 export function subscribeToAllMessageInserts(
   supabase: SupabaseClient,

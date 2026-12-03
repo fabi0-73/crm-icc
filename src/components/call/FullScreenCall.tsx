@@ -8,7 +8,6 @@ import { CallParticipants } from "@/components/call/CallParticipants";
 import { ScreenshareRoster } from "@/components/call/ScreenshareRoster";
 import { useDuration } from "@/components/call/useDuration";
 import { SharingPanel } from "@/components/call/SharingPanel";
-import { ScreenshareIdleNotices } from "@/components/presence/ScreenshareIdleNotices";
 import {
   CamIcon,
   CamOffIcon,
@@ -185,7 +184,6 @@ export function FullScreenCall() {
       {showRoster && call.group && supervisor && (
         <ScreenshareRoster onClose={() => setShowRoster(false)} />
       )}
-      <ScreenshareIdleNotices />
       {/* The page draws under the notch (viewport-fit=cover), so the
           minimize button needs the inset or it sits under the status bar. */}
       <div
@@ -427,7 +425,7 @@ function CallControlButton({
         type="button"
         onClick={onClick}
         className={`flex h-14 w-14 items-center justify-center rounded-full transition-colors ${
-          active ? "bg-white text-ink" : "bg-white/15 text-white hover:bg-white/25"
+          active ? "bg-white text-[#1c1d21]" : "bg-white/15 text-white hover:bg-white/25"
         }`}
         aria-label={label}
         aria-pressed={active}

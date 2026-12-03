@@ -1,5 +1,6 @@
 import { LoginForm } from "@/components/LoginForm";
 import { ClearBadge } from "@/components/ClearBadge";
+import { KeyboardInsets } from "@/components/mobile/KeyboardInsets";
 
 export default async function LoginPage({
   searchParams,
@@ -10,6 +11,7 @@ export default async function LoginPage({
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-hero px-4 py-10">
+      <KeyboardInsets />
       <ClearBadge />
       <div className="w-full max-w-sm">
         <div className="mb-7 flex flex-col items-center text-center">
@@ -30,7 +32,7 @@ export default async function LoginPage({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-white/10 bg-paper p-6 shadow-lift">
+        <div className="rounded-2xl border border-white/25 bg-white p-6 shadow-lift dark:border-line-strong dark:bg-[#262a31]">
           <LoginForm next={params.next ?? "/rooms"} errorParam={params.error} />
         </div>
 

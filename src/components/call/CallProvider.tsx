@@ -24,7 +24,7 @@ import {
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { ensureRealtimeAuth } from "@/lib/supabase/realtime";
-import { iceServers, waitForIceGathering } from "@/lib/call/webrtc";
+import { iceServersSync, waitForIceGathering } from "@/lib/call/webrtc";
 import {
   recordingFileName,
   recordingSupported,
@@ -64,6 +64,7 @@ import { CallLobby } from "@/components/call/CallLobby";
 import { FloatingCallTile } from "@/components/call/FloatingCallTile";
 import { FullScreenCall } from "@/components/call/FullScreenCall";
 import { PeerAudioSinks } from "@/components/call/CallGrid";
+import { ScreenshareIdleNotices } from "@/components/presence/ScreenshareIdleNotices";
 import { X } from "lucide-react";
 import type { Role } from "@/lib/types";
 
@@ -431,6 +432,10 @@ export function CallProvider({
   const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
   /** True when screen was added as a new sender (voice call); false when replaceTrack. */
   const screenAddedSenderRef = useRef(false);
+  /** 1:1 screen stop removed the sender while signaling wasn't stable, so the
+   *  offer has to wait until it is — otherwise the peer keeps a frozen frame. */
+  const screenStopOfferRef = useRef(false);
+  const flushScreenStopOfferRef = useRef<(() => void) | null>(null);
   // 1:1 screen share: the camera sender's settings before screen settings
   // replaced them (restored on stop), and the AV1 CPU watchdog's stop.
   const screenParamsRef = useRef<{
@@ -517,11 +522,28 @@ export function CallProvider({
   >(null);
   /** Poll while waiting for manager approval (realtime backup). */
   const approvalPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** Manager prompts that arrived while another is already on screen. */
+  const approvalQueueRef = useRef<CallApprovalRequest[]>([]);
+  /** Show the next queued (or still-pending) manager prompt. */
+  const promoteApprovalRef = useRef<(() => void) | null>(null);
 
   phaseRef.current = phase;
   incomingRef.current = incoming;
   callRef.current = call;
   approvalRequestRef.current = approvalRequest;
+
+  // Lets the early service-worker script skip a controllerchange reload
+  // while a call (or the pre-join lobby) is on screen. cleanup() clears
+  // the flag immediately; this also drops it if the lobby closes on its own.
+  useEffect(() => {
+    const active = phase !== "idle" || lobby != null;
+    try {
+      if (active) sessionStorage.setItem("icc:call-active", "1");
+      else sessionStorage.removeItem("icc:call-active");
+    } catch {
+      /* private mode / blocked storage */
+    }
+  }, [phase, lobby]);
 
   /** True while late invites for a finished call should still be ignored. */
   const isCallDone = useCallback((callId: string) => {
@@ -642,6 +664,9 @@ export function CallProvider({
       // the call is answered, declined, missed or hung up.
       void dismissNotifications("call");
       if (opts?.purge) purgeSignals(callIdRef.current);
+      // Before close, so a signalingstatechange during close can't send a
+      // queued screen-stop offer for a call that's already over.
+      screenStopOfferRef.current = false;
       pcRef.current?.close();
       pcRef.current = null;
       // GROUP CALLS: leave the LiveKit room. Null the ref FIRST so the
@@ -675,6 +700,7 @@ export function CallProvider({
       screenStreamRef.current = null;
       cameraTrackRef.current = null;
       screenAddedSenderRef.current = false;
+      screenStopOfferRef.current = false;
       screenParamsRef.current = null;
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
@@ -687,6 +713,11 @@ export function CallProvider({
       remoteSetRef.current = false;
       answeredCallIdRef.current = null;
       setPhase("idle");
+      try {
+        sessionStorage.removeItem("icc:call-active");
+      } catch {
+        /* private mode / blocked storage */
+      }
       setCall(null);
       setIncoming(null);
       setApprovalRequest(null);
@@ -766,7 +797,7 @@ export function CallProvider({
   const ensurePc = useCallback(
     (peerId: string) => {
       if (pcRef.current) return pcRef.current;
-      const pc = new RTCPeerConnection({ iceServers: iceServers() });
+      const pc = new RTCPeerConnection({ iceServers: iceServersSync() });
       pc.onicecandidate = (e) => {
         if (!e.candidate || !callIdRef.current || !roomIdRef.current) return;
         void send("ice", callIdRef.current, peerId, roomIdRef.current, {
@@ -880,6 +911,11 @@ export function CallProvider({
         if (s === "failed" || s === "closed") {
           endCallRef.current?.();
         }
+      };
+      // A screen-stop that happened mid-negotiation waits for stable, then
+      // sends the offer that actually removes the video for the peer.
+      pc.onsignalingstatechange = () => {
+        if (pc.signalingState === "stable") flushScreenStopOfferRef.current?.();
       };
       pcRef.current = pc;
       return pc;
@@ -1488,14 +1524,13 @@ export function CallProvider({
   }, [cleanup, send, userId]);
 
   const hangup = useCallback(() => {
-    // Agent cancelled while waiting for a manager.
-    if (
-      phaseRef.current === "awaiting-approval" &&
-      approvalRequestIdRef.current
-    ) {
+    // Agent cancelled while waiting for a manager. The request id is empty
+    // until request_assistant_call returns; cleanup still bumps the
+    // generation so that in-flight insert is ignored and then cancelled.
+    if (phaseRef.current === "awaiting-approval") {
       const id = approvalRequestIdRef.current;
       approvalRequestIdRef.current = null;
-      void supabase.rpc("cancel_assistant_call", { p_request: id });
+      if (id) void supabase.rpc("cancel_assistant_call", { p_request: id });
       cleanup();
       return;
     }
@@ -1803,12 +1838,32 @@ export function CallProvider({
 
       setRejoinable(null);
       callGenRef.current += 1;
+      const gen = callGenRef.current;
+      // Disable a second tap before the RPC returns. Phase is what the call
+      // button reads; setState alone would still be idle for this turn.
+      phaseRef.current = "awaiting-approval";
+      setPhase("awaiting-approval");
 
       const { data, error } = await supabase.rpc("request_assistant_call", {
         p_room: roomId,
         p_assistant: assistant.id,
       });
+      // Hung up, navigated away, or a newer attempt owns the UI. Applying
+      // this result would put the prompt back up with nothing to clear it.
+      if (callGenRef.current !== gen) {
+        const staleId =
+          !error && data && typeof (data as { id?: unknown }).id === "string"
+            ? (data as { id: string }).id
+            : null;
+        if (staleId) {
+          void supabase.rpc("cancel_assistant_call", { p_request: staleId });
+        }
+        return;
+      }
       if (error || !data) {
+        phaseRef.current = "idle";
+        setPhase("idle");
+        setStatusText("");
         showNotice(error?.message || "Could not ask managers for approval");
         return;
       }
@@ -1935,10 +1990,17 @@ export function CallProvider({
         return;
       }
       const status = (data as { status?: string } | null)?.status;
-      // Another manager may have already closed it — dismiss either way.
-      stopTones();
-      void dismissNotifications("call");
-      setApprovalRequest(null);
+      approvalQueueRef.current = approvalQueueRef.current.filter(
+        (q) => q.id !== req.id,
+      );
+      // Realtime may already have closed this prompt and shown the next one.
+      if (approvalRequestRef.current?.id === req.id) {
+        stopTones();
+        void dismissNotifications("call");
+        approvalRequestRef.current = null;
+        setApprovalRequest(null);
+        promoteApprovalRef.current?.();
+      }
       if (status === "denied" && !approve) {
         // We denied it; agent is notified via realtime.
       } else if (status === "approved" && !approve) {
@@ -2371,6 +2433,55 @@ export function CallProvider({
     })();
   }, [noiseOff]);
 
+  /**
+   * Tell the peer the screen sender is gone. If we're mid-offer/answer,
+   * remember to do it once signaling is stable instead of dropping the
+   * track with no offer (the peer then stays on the last frame).
+   */
+  const offerRemovedScreen = useCallback(async () => {
+    const pc = pcRef.current;
+    const peerId = peerIdRef.current;
+    const callId = callIdRef.current;
+    const roomId = roomIdRef.current;
+    if (!pc || !peerId || !callId || !roomId || pc.connectionState === "closed") {
+      screenStopOfferRef.current = false;
+      return;
+    }
+    if (pc.signalingState !== "stable") {
+      screenStopOfferRef.current = true;
+      return;
+    }
+    screenStopOfferRef.current = false;
+    try {
+      const offer = await pc.createOffer();
+      if (
+        pcRef.current !== pc ||
+        pc.signalingState !== "stable" ||
+        callIdRef.current !== callId
+      ) {
+        screenStopOfferRef.current = true;
+        return;
+      }
+      await pc.setLocalDescription(offer);
+      await waitForIceGathering(pc);
+      if (callIdRef.current !== callId || peerIdRef.current !== peerId) return;
+      const finalOffer = pc.localDescription ?? offer;
+      await send("offer", callId, peerId, roomId, {
+        video: true,
+        sdp: { type: finalOffer.type, sdp: finalOffer.sdp },
+      });
+    } catch (err) {
+      console.warn("screenshare stop renegotiation failed", err);
+      if (pc.signalingState !== "stable" && pc.signalingState !== "closed") {
+        screenStopOfferRef.current = true;
+      }
+    }
+  }, [send]);
+
+  flushScreenStopOfferRef.current = () => {
+    if (screenStopOfferRef.current) void offerRemovedScreen();
+  };
+
   const refreshLocalPreview = useCallback((screenTrack: MediaStreamTrack | null) => {
     const mic = localStreamRef.current?.getAudioTracks() ?? [];
     if (screenTrack) {
@@ -2401,25 +2512,7 @@ export function CallProvider({
         } catch {
           /* ignore */
         }
-        if (
-          peerIdRef.current &&
-          callIdRef.current &&
-          roomIdRef.current &&
-          pc.signalingState === "stable"
-        ) {
-          try {
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            await waitForIceGathering(pc);
-            const finalOffer = pc.localDescription ?? offer;
-            await send("offer", callIdRef.current, peerIdRef.current, roomIdRef.current, {
-              video: true,
-              sdp: { type: finalOffer.type, sdp: finalOffer.sdp },
-            });
-          } catch (err) {
-            console.warn("screenshare stop renegotiation failed", err);
-          }
-        }
+        await offerRemovedScreen();
       } else if (videoSender) {
         if (cameraTrackRef.current) {
           // replaceTrack keeps the sender's settings: without this the camera
@@ -2442,25 +2535,7 @@ export function CallProvider({
           } catch {
             /* ignore */
           }
-          if (
-            peerIdRef.current &&
-            callIdRef.current &&
-            roomIdRef.current &&
-            pc.signalingState === "stable"
-          ) {
-            try {
-              const offer = await pc.createOffer();
-              await pc.setLocalDescription(offer);
-              await waitForIceGathering(pc);
-              const finalOffer = pc.localDescription ?? offer;
-              await send("offer", callIdRef.current, peerIdRef.current, roomIdRef.current, {
-                video: true,
-                sdp: { type: finalOffer.type, sdp: finalOffer.sdp },
-              });
-            } catch (err) {
-              console.warn("screenshare stop renegotiation failed", err);
-            }
-          }
+          await offerRemovedScreen();
         }
       }
     }
@@ -2470,7 +2545,7 @@ export function CallProvider({
     screenAddedSenderRef.current = false;
     setSharing(false);
     refreshLocalPreview(null);
-  }, [refreshLocalPreview, send]);
+  }, [offerRemovedScreen, refreshLocalPreview]);
 
   const startScreenShare = useCallback(async () => {
     if (phaseRef.current !== "in-call") return;
@@ -2617,9 +2692,16 @@ export function CallProvider({
     // always tears the call down so the OS device LEDs go off. NOTE: this is
     // pagehide/beforeunload only — deliberately NOT visibilitychange, since a
     // backgrounded tab is a normal ongoing call and must keep running.
-    const releaseOnUnload = () => cleanup();
-    window.addEventListener("pagehide", releaseOnUnload);
-    window.addEventListener("beforeunload", releaseOnUnload);
+    // iOS fires pagehide when freezing into bfcache (event.persisted); that
+    // is not an unload, so the call stays up. beforeunload still cleans up
+    // on a real desktop close.
+    const releaseOnPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
+      cleanup();
+    };
+    const releaseOnBeforeUnload = () => cleanup();
+    window.addEventListener("pagehide", releaseOnPageHide);
+    window.addEventListener("beforeunload", releaseOnBeforeUnload);
 
     (async () => {
       await ensureRealtimeAuth(supabase);
@@ -2662,8 +2744,8 @@ export function CallProvider({
     return () => {
       cancelled = true;
       setSignalReady(false);
-      window.removeEventListener("pagehide", releaseOnUnload);
-      window.removeEventListener("beforeunload", releaseOnUnload);
+      window.removeEventListener("pagehide", releaseOnPageHide);
+      window.removeEventListener("beforeunload", releaseOnBeforeUnload);
       if (channel) void supabase.removeChannel(channel);
       cleanup();
     };
@@ -2698,23 +2780,13 @@ export function CallProvider({
       assistantName: row.assistant_name || "Assistant",
     });
 
-    const onInsert = (row: ApprovalRow) => {
-      if (row.status !== "pending") return;
-      // Calling agent already has local awaiting-approval UI.
-      if (row.agent_user_id === userId) return;
-      // Managers / admins / owners: show approve/deny.
-      if (
-        userRole !== "manager" &&
-        userRole !== "admin" &&
-        userRole !== "owner"
-      ) {
-        return;
-      }
-      // Still show while the manager is already on another call — they must
-      // be able to approve/deny without hanging up first. Only skip if another
-      // approval prompt is already open.
-      if (approvalRequestRef.current) return;
-      setApprovalRequest(asRequest(row));
+    const isManager =
+      userRole === "manager" || userRole === "admin" || userRole === "owner";
+    let loadGen = 0;
+
+    const presentApproval = (req: CallApprovalRequest) => {
+      approvalRequestRef.current = req;
+      setApprovalRequest(req);
       const onAnotherCall =
         phaseRef.current !== "idle" || Boolean(lobbyRef.current);
       // Don't blast the ringtone over an active call; the overlay + notify
@@ -2722,19 +2794,76 @@ export function CallProvider({
       if (!onAnotherCall && readNotifyPrefs().calls) startRingtone();
       notify({
         title: "Call approval needed",
-        body: `${row.agent_name || "An agent"} wants to call ${row.assistant_name || "an assistant"}`,
+        body: `${req.agentName} wants to call ${req.assistantName}`,
         tag: "call",
-        url: "/rooms/" + row.room_id,
+        url: "/rooms/" + req.roomId,
         force: true,
       });
     };
 
+    const enqueueApproval = (req: CallApprovalRequest) => {
+      if (approvalRequestRef.current?.id === req.id) return;
+      if (approvalQueueRef.current.some((q) => q.id === req.id)) return;
+      // Nothing on screen: show it. Otherwise keep it until this one is decided.
+      if (!approvalRequestRef.current) {
+        presentApproval(req);
+        return;
+      }
+      approvalQueueRef.current.push(req);
+    };
+
+    const promoteApproval = () => {
+      if (approvalRequestRef.current) return;
+      const next = approvalQueueRef.current.shift();
+      if (next) {
+        presentApproval(next);
+        return;
+      }
+      if (!isManager) return;
+      const gen = ++loadGen;
+      void supabase
+        .from("call_approval_requests")
+        .select(
+          "id, room_id, agent_user_id, assistant_id, agent_name, assistant_name, room_name, status",
+        )
+        .eq("status", "pending")
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .then(({ data }) => {
+          if (cancelled || gen !== loadGen) return;
+          const row = data?.[0] as ApprovalRow | undefined;
+          if (!row || row.status !== "pending" || row.agent_user_id === userId) {
+            return;
+          }
+          enqueueApproval(asRequest(row));
+        });
+    };
+    promoteApprovalRef.current = promoteApproval;
+
+    const onInsert = (row: ApprovalRow) => {
+      if (row.status !== "pending") return;
+      // Calling agent already has local awaiting-approval UI.
+      if (row.agent_user_id === userId) return;
+      // Managers / admins / owners: show approve/deny. A second pending
+      // request while one is up is queued, not dropped.
+      if (!isManager) return;
+      enqueueApproval(asRequest(row));
+    };
+
     const onUpdate = (row: ApprovalRow) => {
-      // Manager tabs: clear the prompt once anyone decides.
-      if (approvalRequestRef.current?.id === row.id) {
-        stopTones();
-        void dismissNotifications("call");
-        setApprovalRequest(null);
+      // Manager tabs: clear the prompt once anyone decides, then show the
+      // next pending request if one is waiting.
+      if (row.status !== "pending") {
+        approvalQueueRef.current = approvalQueueRef.current.filter(
+          (q) => q.id !== row.id,
+        );
+        if (approvalRequestRef.current?.id === row.id) {
+          stopTones();
+          void dismissNotifications("call");
+          approvalRequestRef.current = null;
+          setApprovalRequest(null);
+          promoteApproval();
+        }
       }
 
       // Agent tab waiting on this request.
@@ -2799,17 +2928,21 @@ export function CallProvider({
             "id, room_id, agent_user_id, assistant_id, agent_name, assistant_name, room_name, status",
           )
           .eq("status", "pending")
-          .order("created_at", { ascending: false })
+          .order("created_at", { ascending: true })
           .limit(5);
         if (cancelled || !data?.length) return;
-        // Show even if this manager is mid-call.
-        if (approvalRequestRef.current) return;
-        onInsert(data[0] as ApprovalRow);
+        // Oldest first. The first is shown; any others wait their turn.
+        for (const row of data) onInsert(row as ApprovalRow);
       }
     })();
 
     return () => {
       cancelled = true;
+      loadGen += 1;
+      approvalQueueRef.current = [];
+      if (promoteApprovalRef.current === promoteApproval) {
+        promoteApprovalRef.current = null;
+      }
       if (channel) void supabase.removeChannel(channel);
     };
   }, [cleanup, showNotice, supabase, userId, userRole]);
@@ -2932,6 +3065,10 @@ export function CallProvider({
       {approvalRequest && <CallApprovalOverlay />}
       {lobby && <CallLobby />}
       {onCall && (view === "full" ? <FullScreenCall /> : <FloatingCallTile />)}
+      {/* Outside Full/Mini so minimize does not remount and re-hydrate away toasts. */}
+      {onCall && phase === "in-call" && (
+        <ScreenshareIdleNotices compact={view === "mini"} />
+      )}
       {notice && (
         <div
           role="status"

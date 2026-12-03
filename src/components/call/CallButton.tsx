@@ -141,7 +141,7 @@ export function CallButton({
 
       <Modal title="Call" open={pickerOpen} onClose={() => setPickerOpen(false)}>
         {!secure && (
-          <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
+          <p className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
             Calls need HTTPS — mic and camera are blocked on this address.
           </p>
         )}

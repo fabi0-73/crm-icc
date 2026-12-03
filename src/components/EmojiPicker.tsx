@@ -2,22 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Smile } from "lucide-react";
+import { ReactionEmojiPicker } from "@/components/ReactionEmojiPicker";
 
-const EMOJI = [
-  "👍", "🙏", "✅", "👌", "🙌", "👏", "💪", "🔥",
-  "😀", "😂", "🤣", "😊", "😍", "🥳", "😎", "🤝",
-  "😅", "😉", "🤔", "😮", "😢", "😴", "🙄", "😬",
-  "📞", "📅", "⏰", "📝", "💬", "📌", "⭐", "🎉",
-  "❤️", "💯", "🚀", "⚠️", "❌", "☕", "🍀", "✨",
-];
-
-/** Composer "😊" button: a grid of common emoji, inserted at the caret. */
+/** Composer emoji button: opens the same full picker used for reactions. */
 export function EmojiPicker({
   disabled,
   onPick,
+  onBeforeOpen,
 }: {
   disabled?: boolean;
   onPick: (emoji: string) => void;
+  /** Capture the composer caret before the picker's search input takes focus. */
+  onBeforeOpen?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -44,9 +40,15 @@ export function EmojiPicker({
         type="button"
         disabled={disabled}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setOpen((v) => {
+            if (!v) onBeforeOpen?.();
+            return !v;
+          });
+        }}
         aria-label="Emoji"
         aria-expanded={open}
+        aria-haspopup="menu"
         className="glass flex h-11 w-11 items-center justify-center rounded-full text-ink/75 transition-transform active:scale-95 disabled:opacity-40"
       >
         <Smile className="size-[21px]" />
@@ -54,23 +56,14 @@ export function EmojiPicker({
       {open && (
         <div
           role="menu"
-          className="absolute bottom-full left-0 z-30 mb-2 grid w-[17.5rem] grid-cols-8 gap-0.5 rounded-2xl border border-line/80 bg-paper p-1.5 shadow-lg"
+          className="absolute bottom-full left-0 z-30 mb-2 overflow-hidden rounded-2xl border border-line/80 bg-paper shadow-lg"
         >
-          {EMOJI.map((e) => (
-            <button
-              key={e}
-              type="button"
-              role="menuitem"
-              onMouseDown={(ev) => ev.preventDefault()}
-              onClick={() => {
-                onPick(e);
-                setOpen(false);
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-[20px] transition-transform hover:bg-mist active:scale-90"
-            >
-              {e}
-            </button>
-          ))}
+          <ReactionEmojiPicker
+            onPick={(emoji) => {
+              onPick(emoji);
+              setOpen(false);
+            }}
+          />
         </div>
       )}
     </div>

@@ -186,8 +186,21 @@
 .dark .bg-ink\/70 {
   background-color: rgb(22 24 29 / 0.72);
 }
+.dark .bg-ink\/60 {
+  background-color: rgb(22 24 29 / 0.62);
+}
 .dark .bg-ink\/50 {
   background-color: rgb(22 24 29 / 0.58);
+}
+.dark .bg-ink\/80 {
+  background-color: rgb(22 24 29 / 0.82);
+}
+.dark .bg-ink\/90,
+.dark .hover\:bg-ink\/90:hover {
+  background-color: rgb(22 24 29 / 0.92);
+}
+.dark .bg-ink\/95 {
+  background-color: rgb(22 24 29 / 0.95);
 }
 
 @layer base {
@@ -204,6 +217,11 @@ body {
 html {
   /* Kill the grey tap flash on iOS/Android webviews. */
   -webkit-tap-highlight-color: transparent;
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
 }
 
 /* iOS zooms the page into any field with text under 16px when it is

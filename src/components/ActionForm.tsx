@@ -6,14 +6,14 @@ import type { ActionState } from "@/app/actions/admin";
 export function FormMessage({ state }: { state: ActionState }) {
   if (state.error) {
     return (
-      <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+      <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
         {state.error}
       </p>
     );
   }
   if (state.success) {
     return (
-      <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+      <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
         {state.success}
       </p>
     );

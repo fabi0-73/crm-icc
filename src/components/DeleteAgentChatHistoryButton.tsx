@@ -50,7 +50,7 @@ export function DeleteAgentChatHistoryButton({
   return (
     <div className="space-y-2">
       {error && (
-        <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
           {error}
         </p>
       )}
@@ -58,7 +58,8 @@ export function DeleteAgentChatHistoryButton({
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex-1 text-sm text-ink">
             Delete {agentName ? `“${agentName}”` : "this agent"} chat history?
-            This can’t be undone.
+            Appointments leave the list and export until those messages are
+            restored. This can’t be undone.
           </span>
           <button
             type="button"

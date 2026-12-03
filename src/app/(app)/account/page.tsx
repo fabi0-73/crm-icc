@@ -67,6 +67,16 @@ export default async function AccountPage() {
                 and Break only (not Off Work).
               </p>
               <AssistantStatusControl />
+            </div>
+          )}
+          {(profile.role === "admin" ||
+            profile.role === "owner" ||
+            profile.role === "manager") && (
+            <div className="mt-4 border-t border-line pt-4">
+              <h2 className="mb-1 text-[15px] font-semibold text-ink">Break</h2>
+              <p className="mb-3 text-[13px] text-muted">
+                Who is on break (today) or who took a break on a past day.
+              </p>
               <AssistantStatusBoard />
             </div>
           )}

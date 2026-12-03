@@ -112,7 +112,8 @@ export function DesktopUpdatePrompt() {
       // Modern shells already auto-update from main process. Only kick an
       // install here when we can confirm the shell is behind AND the bridge
       // can silent-install — never trigger a browser Setup download.
-      if (!bridge?.installUpdate) return;
+      // An unknown installed version must not start an install.
+      if (!bridge?.installUpdate || !installed?.trim()) return;
 
       try {
         const res = await fetch(FEED, { cache: "no-store" });

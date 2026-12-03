@@ -142,7 +142,10 @@ export function GlobalSearch() {
             .select("id, room_id, sender_id, body, created_at")
             .is("deleted_at", null)
             .neq("kind", "system")
-            .ilike("body", `%${q}%`)
+            .ilike(
+              "body",
+              `%${q.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`,
+            )
             .order("created_at", { ascending: false })
             .limit(MAX_MESSAGES),
           // Appointment rows (client / phone / policy) → linked chat messages.
@@ -406,7 +409,7 @@ export function GlobalSearch() {
                         </span>
                         <span className="mt-0.5 block truncate text-[12px] text-muted">
                           {m.senderName}: {ex.before}
-                          <mark className="rounded bg-amber-200/80 px-0.5 text-ink">
+                          <mark className="rounded bg-amber-200/80 px-0.5 text-[#1c1d21] dark:bg-amber-400/30 dark:text-amber-100">
                             {ex.hit}
                           </mark>
                           {ex.after}

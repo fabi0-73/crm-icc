@@ -12,7 +12,9 @@ export default async function AuditPage() {
     .limit(200);
 
   if (error) {
-    return <div className="p-6 text-sm text-red-600">{error.message}</div>;
+    return (
+      <div className="p-6 text-sm text-red-600 dark:text-red-400">{error.message}</div>
+    );
   }
 
   const actorIds = [

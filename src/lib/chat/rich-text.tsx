@@ -47,7 +47,7 @@ function withLinks(text: string, key: string, opts: Opts): React.ReactElement[] 
         className={
           opts.mine
             ? "underline decoration-white/60 underline-offset-2 hover:decoration-white"
-            : "text-brand-700 underline underline-offset-2 hover:text-brand-800"
+            : "text-brand-700 underline underline-offset-2 hover:text-brand-800 dark:text-brand-300 dark:hover:text-brand-200"
         }
       >
         {part}
@@ -76,7 +76,7 @@ function withMentions(text: string, key: string, opts: Opts): React.ReactElement
           className={
             opts.mine
               ? "font-semibold underline decoration-white/40 underline-offset-2"
-              : "font-semibold text-brand-700"
+              : "font-semibold text-brand-700 dark:text-brand-300"
           }
         >
           {part}

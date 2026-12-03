@@ -302,7 +302,7 @@ export function AppointmentForm({
     >
       <form
         onSubmit={submit}
-        className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-paper p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl"
+        className="max-h-[var(--vvh,92dvh)] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-paper p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl"
         role="dialog"
         aria-modal="true"
         aria-labelledby="appt-title"

@@ -46,14 +46,14 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={plex.variable} suppressHydrationWarning>
+      <head>
+        {/* Sets .dark before first paint so light mist cannot flash. */}
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body
         className="font-sans"
         style={{ "--font-sans": "var(--font-plex)" } as React.CSSProperties}
       >
-        {/* Parser-blocking inline script: sets the theme class before the app
-            paints so there's no light flash on load. Kept as the first child of
-            <body> (rather than a manual <head>) so Next's metadata is untouched. */}
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <script dangerouslySetInnerHTML={{ __html: serviceWorkerInitScript }} />
         <ErrorReporter />
         <ServiceWorkerRegistrar />

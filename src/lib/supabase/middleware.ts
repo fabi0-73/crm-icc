@@ -30,6 +30,21 @@ function redirectPublic(request: NextRequest, path: string) {
   return NextResponse.redirect(sitePath(path, request.headers));
 }
 
+// A fresh NextResponse.redirect drops Set-Cookie written by setAll.
+// Copy name, value, and options (Path, HttpOnly, Secure, SameSite, Max-Age)
+// so a refreshed session survives the redirect.
+function redirectWithCookies(
+  request: NextRequest,
+  path: string,
+  from: NextResponse,
+) {
+  const redirect = NextResponse.redirect(sitePath(path, request.headers));
+  from.cookies.getAll().forEach(({ name, value, ...options }) => {
+    redirect.cookies.set(name, value, options);
+  });
+  return redirect;
+}
+
 /**
  * Keep middleware light: refresh the session cookie and gate login only.
  * Role checks / agent redirects live in pages (RLS is the real enforcement).
@@ -77,14 +92,14 @@ export async function updateSession(request: NextRequest) {
 
   if (!user && !isPublic(pathname)) {
     const next = encodeURIComponent(pathname);
-    return redirectPublic(request, `/login?next=${next}`);
+    return redirectWithCookies(request, `/login?next=${next}`, response);
   }
 
   // Logged-in users landing on "/" or /login go to rooms.
   // Anonymous "/" stays public (HTTP 200) — a 307 from the bare domain
   // breaks PWABuilder Windows packaging ("Failed to find any icons").
   if (user && (pathname === "/login" || pathname === "/")) {
-    return redirectPublic(request, "/rooms");
+    return redirectWithCookies(request, "/rooms", response);
   }
 
   return response;

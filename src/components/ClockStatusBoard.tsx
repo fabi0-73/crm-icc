@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { ensureRealtimeAuth } from "@/lib/supabase/realtime";
 import { publicDisplayName } from "@/lib/display-name";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/Table";
@@ -18,7 +19,11 @@ type Person = {
   role: string;
   clocked_in: boolean;
   work_status: string;
+  /** Groups clocked into during the selected period. */
   clocked_rooms: string[] | null;
+  /** Groups currently clocked into. */
+  active_rooms: string[] | null;
+  active_room_count: number | null;
   last_clock_at: string | null;
 };
 
@@ -52,6 +57,36 @@ type StatusTotals = {
   break_minutes: number;
   off_work_minutes: number;
 };
+
+/**
+ * Shift day in Europe/Tirane: noon starts a new day, matching private.shift_day.
+ * Before noon, the custom date is the previous Tirane calendar day.
+ */
+function tiraneShiftDay(d = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Tirane",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const pick = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "";
+  let year = Number(pick("year"));
+  let month = Number(pick("month"));
+  let day = Number(pick("day"));
+  let hour = Number(pick("hour"));
+  if (hour === 24) hour = 0;
+  if (hour < 12) {
+    const prev = new Date(Date.UTC(year, month - 1, day));
+    prev.setUTCDate(prev.getUTCDate() - 1);
+    year = prev.getUTCFullYear();
+    month = prev.getUTCMonth() + 1;
+    day = prev.getUTCDate();
+  }
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
 
 const PERIODS: { id: Period; label: string }[] = [
   { id: "today", label: "Today" },
@@ -161,14 +196,12 @@ function TimeStat({
 export function ClockStatusBoard() {
   const supabase = useMemo(() => createClient(), []);
   const [period, setPeriod] = useState<Period>("today");
-  const [day, setDay] = useState(() => new Date().toISOString().slice(0, 10));
+  const [day, setDay] = useState(() => tiraneShiftDay());
   const [people, setPeople] = useState<Person[]>([]);
   const [totals, setTotals] = useState<StatusTotals[]>([]);
   const [totalsOpen, setTotalsOpen] = useState(false);
   const [totalsPeriod, setTotalsPeriod] = useState<Period>("today");
-  const [totalsDay, setTotalsDay] = useState(() =>
-    new Date().toISOString().slice(0, 10)
-  );
+  const [totalsDay, setTotalsDay] = useState(() => tiraneShiftDay());
   const [error, setError] = useState<string | null>(null);
   const [totalsError, setTotalsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -221,7 +254,7 @@ export function ClockStatusBoard() {
     const label =
       PERIODS.find((p) => p.id === totalsPeriod)?.label ?? totalsPeriod;
     const ok = window.confirm(
-      `Clear all Working / Break / Off Work time for ${label}${
+      `Clear all Working / Break time for ${label}${
         totalsPeriod === "custom" ? ` (${totalsDay})` : ""
       }? This cannot be undone.`
     );
@@ -247,12 +280,42 @@ export function ClockStatusBoard() {
   }, [totalsOpen, loadTotals]);
 
   useEffect(() => {
+    let cancelled = false;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    void (async () => {
+      await ensureRealtimeAuth(supabase);
+      if (cancelled) return;
+      channel = supabase
+        .channel("staff-clock-board")
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "staff_clock" },
+          () => {
+            void load();
+          },
+        )
+        .subscribe();
+    })();
     const id = window.setInterval(() => {
       void load();
       if (totalsOpen) void loadTotals();
     }, 30_000);
-    return () => window.clearInterval(id);
-  }, [load, loadTotals, totalsOpen]);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [load, loadTotals, totalsOpen, supabase]);
+
+  function clockLabel(p: Person): string {
+    if (!p.last_clock_at) {
+      return p.clocked_in ? "In (not clocked yet)" : "Out (not clocked yet)";
+    }
+    const n = p.active_room_count ?? (p.active_rooms?.length ?? 0);
+    if (!p.clocked_in) return "Out of all groups";
+    if (n <= 1) return "In 1 group";
+    return `In ${n} groups`;
+  }
 
   return (
     <div className="h-full overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]">
@@ -277,7 +340,9 @@ export function ClockStatusBoard() {
         </button>
       </div>
 
-      {error && <p className="px-4 pt-3 text-sm text-red-700">{error}</p>}
+      {error && (
+        <p className="px-4 pt-3 text-sm text-red-700 dark:text-red-400">{error}</p>
+      )}
       {loading && <p className="px-4 pt-3 text-[13px] text-muted">Loading…</p>}
 
       {!loading && stalePeople.length > 0 && (
@@ -303,12 +368,7 @@ export function ClockStatusBoard() {
                     })}
                   </p>
                   <p className="text-[12px] text-muted">
-                    {!p.last_clock_at
-                      ? "Not clocked yet"
-                      : p.clocked_in
-                        ? "Still clocked in"
-                        : "Clocked out"}{" "}
-                    · {formatLastClock(p.last_clock_at)}
+                    {clockLabel(p)} · {formatLastClock(p.last_clock_at)}
                   </p>
                 </div>
                 <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
@@ -355,29 +415,31 @@ export function ClockStatusBoard() {
                   )}
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      !p.last_clock_at
-                        ? "bg-mist text-muted"
-                        : p.clocked_in
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-mist text-muted"
+                      p.clocked_in
+                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        : "bg-mist text-muted"
                     }`}
                   >
-                    {!p.last_clock_at
-                      ? "Not clocked yet"
-                      : p.clocked_in
-                        ? "Clocked in"
-                        : "Clocked out"}
+                    {clockLabel(p)}
                   </span>
                 </div>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-                <span className="text-ink">{workLabel(p.work_status)}</span>
-                <span className="min-w-0 text-muted">
+              <div className="mt-2 space-y-1 text-[13px]">
+                <p className="text-ink">{workLabel(p.work_status)}</p>
+                <p className="min-w-0 text-muted">
+                  <span className="font-medium text-ink-soft">Now: </span>
+                  <RoomsCell
+                    rooms={p.active_rooms ?? []}
+                    onShowMore={() => setMoreFor(p)}
+                  />
+                </p>
+                <p className="min-w-0 text-muted">
+                  <span className="font-medium text-ink-soft">Period: </span>
                   <RoomsCell
                     rooms={rooms}
                     onShowMore={() => setMoreFor(p)}
                   />
-                </span>
+                </p>
               </div>
             </div>
           );
@@ -398,7 +460,8 @@ export function ClockStatusBoard() {
             <Th>Clock</Th>
             <Th>Last clock</Th>
             <Th>Work</Th>
-            <Th>Groups</Th>
+            <Th>In now</Th>
+            <Th>Period groups</Th>
           </THead>
           <TBody>
             {people.map((p) => {
@@ -425,17 +488,17 @@ export function ClockStatusBoard() {
                   <Td className="capitalize text-muted">
                     {roleLabel(p.role)}
                   </Td>
-                  <Td>
-                    {!p.last_clock_at
-                      ? "Not clocked yet"
-                      : p.clocked_in
-                        ? "Clocked in"
-                        : "Clocked out"}
-                  </Td>
+                  <Td>{clockLabel(p)}</Td>
                   <Td className={stale ? "font-medium text-amber-800 dark:text-amber-200" : "text-muted"}>
                     {formatLastClock(p.last_clock_at)}
                   </Td>
                   <Td>{workLabel(p.work_status)}</Td>
+                  <Td>
+                    <RoomsCell
+                      rooms={p.active_rooms ?? []}
+                      onShowMore={() => setMoreFor(p)}
+                    />
+                  </Td>
                   <Td>
                     <RoomsCell
                       rooms={rooms}
@@ -450,6 +513,7 @@ export function ClockStatusBoard() {
                 <Td className="py-6 text-center text-muted">
                   No assistants or managers.
                 </Td>
+                <Td />
                 <Td />
                 <Td />
                 <Td />
@@ -493,13 +557,13 @@ export function ClockStatusBoard() {
               type="button"
               disabled={clearing}
               onClick={() => void clearTotals()}
-              className="inline-flex h-9 w-full items-center justify-center rounded-full border border-red-200 bg-red-50 px-3 text-[12px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 sm:h-8 sm:w-auto"
+              className="inline-flex h-9 w-full items-center justify-center rounded-full border border-red-200 bg-red-50 px-3 text-[12px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 sm:h-8 sm:w-auto dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-950/60"
             >
               {clearing ? "Clearing…" : "Clear period"}
             </button>
           </div>
           {totalsError && (
-            <p className="text-sm text-red-700">{totalsError}</p>
+            <p className="text-sm text-red-700 dark:text-red-400">{totalsError}</p>
           )}
           {totalsLoading && (
             <p className="text-[13px] text-muted">Loading…</p>
@@ -515,7 +579,7 @@ export function ClockStatusBoard() {
                 <p className="truncate text-[15px] font-semibold text-ink">
                   {r.full_name}
                 </p>
-                <div className="mt-2 grid grid-cols-3 gap-2">
+                <div className="mt-2 grid grid-cols-2 gap-2">
                   <TimeStat
                     label="Ne Pune"
                     value={formatMinutes(r.working_minutes)}
@@ -523,10 +587,6 @@ export function ClockStatusBoard() {
                   <TimeStat
                     label="Ne pushim"
                     value={formatMinutes(r.break_minutes)}
-                  />
-                  <TimeStat
-                    label="Jashte Pune"
-                    value={formatMinutes(r.off_work_minutes)}
                   />
                 </div>
               </div>
@@ -545,7 +605,6 @@ export function ClockStatusBoard() {
                 <Th>Emer Mbiemer</Th>
                 <Th>Ne Pune</Th>
                 <Th>Ne pushim</Th>
-                <Th>Jashte Pune</Th>
               </THead>
               <TBody>
                 {totals.map((r) => (
@@ -557,9 +616,6 @@ export function ClockStatusBoard() {
                     <Td className="tabular-nums">
                       {formatMinutes(r.break_minutes)}
                     </Td>
-                    <Td className="tabular-nums">
-                      {formatMinutes(r.off_work_minutes)}
-                    </Td>
                   </tr>
                 ))}
                 {!totalsLoading && totals.length === 0 && (
@@ -567,7 +623,6 @@ export function ClockStatusBoard() {
                     <Td className="py-6 text-center text-muted">
                       No assistants or managers.
                     </Td>
-                    <Td />
                     <Td />
                     <Td />
                   </tr>
@@ -590,18 +645,34 @@ export function ClockStatusBoard() {
         open={Boolean(moreFor)}
         onClose={() => setMoreFor(null)}
       >
-        <p className="mb-2 text-[13px] text-muted">
-          Agent groups they clocked into in this period:
+        <p className="mb-1 text-[13px] font-medium text-ink">In now</p>
+        <ul className="mb-3 space-y-1">
+          {(moreFor?.active_rooms ?? []).length === 0 ? (
+            <li className="text-[13px] text-muted">None</li>
+          ) : (
+            (moreFor?.active_rooms ?? []).map((name) => (
+              <li key={`active-${name}`} className="text-[14px] text-ink">
+                {name}
+              </li>
+            ))
+          )}
+        </ul>
+        <p className="mb-2 text-[13px] font-medium text-ink">
+          Clocked into in this period
         </p>
         <ul className="space-y-1">
-          {(moreFor?.clocked_rooms ?? []).map((name) => (
-            <li
-              key={name}
-              className="rounded-lg border border-line px-3 py-2 text-[14px] text-ink"
-            >
-              {name}
-            </li>
-          ))}
+          {(moreFor?.clocked_rooms ?? []).length === 0 ? (
+            <li className="text-[13px] text-muted">None</li>
+          ) : (
+            (moreFor?.clocked_rooms ?? []).map((name) => (
+              <li
+                key={name}
+                className="rounded-lg border border-line px-3 py-2 text-[14px] text-ink"
+              >
+                {name}
+              </li>
+            ))
+          )}
         </ul>
       </Modal>
     </div>

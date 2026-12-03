@@ -21,7 +21,7 @@ export default async function RoomsPage() {
       {/* Desktop: the sidebar already lists everything. */}
       <div className="hidden h-full items-center justify-center bg-stream sm:flex">
         <div className="flex flex-col items-center text-center">
-          <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-brand-600 shadow-soft ring-1 ring-line/60">
+          <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-paper text-brand-600 shadow-soft ring-1 ring-line/60">
             <svg
               width="26"
               height="26"

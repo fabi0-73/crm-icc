@@ -71,12 +71,13 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      // Path includes the build id, so these URLs are content-addressed.
       {
         source: "/b/:build/_next/static/:path*",
         headers: [
           {
             key: "Cache-Control",
-            value: "public, max-age=3600, must-revalidate",
+            value: "public, max-age=31536000, immutable",
           },
         ],
       },

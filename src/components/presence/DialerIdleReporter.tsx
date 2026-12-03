@@ -1,10 +1,12 @@
 "use client";
 
 /**
- * Silent for the person using it. While a screenshare is up in their
- * call, this tab watches mouse and keyboard input and, after
- * DIALER_IDLE_MS with none, reports them away. Leaving that share
- * clears it. People outside the screenshare are never reported.
+ * Silent for the person sharing. While *this* tab is screensharing,
+ * reports away after DIALER_IDLE_MS with no activity.
+ *
+ * Prefer OS IdleDetector when available (covers working in the shared app).
+ * Without it, CRM-window silence only counts while the CRM tab is visible —
+ * a background CRM tab must not mark someone away while they use the share.
  */
 
 import { useEffect, useMemo, useRef } from "react";
@@ -13,52 +15,46 @@ import { createClient } from "@/lib/supabase/client";
 import { DIALER_IDLE_MS } from "@/lib/dialer-idle";
 
 const INPUT_KEY = "icc-dialer-last-input";
-const SHARE_KEY = "icc-screenshare-alive";
 const CHECK_MS = 10_000;
+const CLEAR_ATTEMPTS = 4;
+
+type IdleDetectorLike = {
+  userState: "active" | "idle";
+  addEventListener: (type: "change", listener: () => void) => void;
+  removeEventListener: (type: "change", listener: () => void) => void;
+  start: (options: { threshold: number }) => Promise<void>;
+};
+
+function IdleDetectorCtor():
+  | (new () => IdleDetectorLike)
+  | null {
+  if (typeof window === "undefined") return null;
+  const w = window as Window & {
+    IdleDetector?: new () => IdleDetectorLike;
+  };
+  return w.IdleDetector ?? null;
+}
 
 export function DialerIdleReporter() {
-  const { sharing, groupPeers, call, phase, remoteHasVideo } = useCall();
-  const inScreenshare =
-    phase === "in-call" &&
-    (sharing ||
-      groupPeers.some((peer) => peer.sharing) ||
-      Boolean(call && !call.group && !call.video && remoteHasVideo));
+  const { sharing, phase, userRole } = useCall();
+  const monitoring = phase === "in-call" && sharing && userRole === "assistant";
   const supabase = useMemo(() => createClient(), []);
-  const tabId = useRef(
-    typeof crypto !== "undefined" && crypto.randomUUID
-      ? crypto.randomUUID()
-      : String(Math.random()),
-  );
+  const hasOsIdleRef = useRef(false);
 
   useEffect(() => {
-    if (!inScreenshare) return;
+    if (!monitoring) return;
     let cancelled = false;
     const away = { current: false };
     const last = { current: Date.now() };
-
-    const beat = () => {
-      try {
-        localStorage.setItem(
-          SHARE_KEY,
-          JSON.stringify({ tab: tabId.current, t: Date.now() }),
-        );
-      } catch {
-        /* private mode */
-      }
-    };
-    const clearBeat = () => {
-      try {
-        const raw = localStorage.getItem(SHARE_KEY);
-        const cur = raw ? (JSON.parse(raw) as { tab?: string }) : null;
-        if (cur?.tab === tabId.current) localStorage.removeItem(SHARE_KEY);
-      } catch {
-        /* private mode */
-      }
-    };
+    let idleDetector: IdleDetectorLike | null = null;
+    let onIdleChange: (() => void) | null = null;
+    hasOsIdleRef.current = false;
 
     const report = async (next: boolean) => {
       if (cancelled || away.current === next) return;
-      const { error } = await supabase.rpc("report_dialer_activity", { p_away: next });
+      const { error } = await supabase.rpc("report_dialer_activity", {
+        p_away: next,
+      });
       if (cancelled) return;
       if (error) {
         console.warn("dialer activity", error.message);
@@ -67,7 +63,21 @@ export function DialerIdleReporter() {
       away.current = next;
     };
 
-    beat();
+    const clearAwayWithRetry = async () => {
+      if (!away.current) return;
+      for (let i = 0; i < CLEAR_ATTEMPTS; i++) {
+        const { error } = await supabase.rpc("report_dialer_activity", {
+          p_away: false,
+        });
+        if (!error) {
+          away.current = false;
+          return;
+        }
+        console.warn("dialer activity clear", error.message);
+        await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+      }
+    };
+
     try {
       localStorage.setItem(INPUT_KEY, String(Date.now()));
     } catch {
@@ -96,13 +106,11 @@ export function DialerIdleReporter() {
       if (away.current) void report(false);
     };
 
-    const opts: AddEventListenerOptions = { capture: true, passive: true };
-    const events = ["pointerdown", "keydown", "wheel", "touchstart", "mousemove"] as const;
-    for (const name of events) window.addEventListener(name, onInput, opts);
-    window.addEventListener("storage", onStorage);
-
-    const timer = window.setInterval(() => {
-      beat();
+    const checkIdleFromCrm = () => {
+      // OS IdleDetector owns away=true when present.
+      if (hasOsIdleRef.current) return;
+      // CRM silence while the tab is hidden ≈ working in the shared app.
+      if (document.visibilityState !== "visible") return;
       let stored = 0;
       try {
         stored = Number(localStorage.getItem(INPUT_KEY) || 0);
@@ -111,19 +119,73 @@ export function DialerIdleReporter() {
       }
       const seen = Math.max(last.current, Number.isFinite(stored) ? stored : 0);
       if (Date.now() - seen >= DIALER_IDLE_MS) void report(true);
-    }, CHECK_MS);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") checkIdleFromCrm();
+    };
+
+    const opts: AddEventListenerOptions = { capture: true, passive: true };
+    const events = [
+      "pointerdown",
+      "keydown",
+      "wheel",
+      "touchstart",
+      "mousemove",
+    ] as const;
+    for (const name of events) window.addEventListener(name, onInput, opts);
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onInput);
+
+    const timer = window.setInterval(checkIdleFromCrm, CHECK_MS);
+
+    void (async () => {
+      const Ctor = IdleDetectorCtor();
+      if (!Ctor) return;
+      try {
+        const perm = await (
+          navigator.permissions as Permissions & {
+            query: (desc: { name: string }) => Promise<PermissionStatus>;
+          }
+        ).query({ name: "idle-detection" });
+        if (perm.state === "denied") return;
+        const detector = new Ctor();
+        onIdleChange = () => {
+          if (cancelled) return;
+          if (detector.userState === "active") onInput();
+          else if (detector.userState === "idle") void report(true);
+        };
+        detector.addEventListener("change", onIdleChange);
+        await detector.start({ threshold: Math.max(60_000, DIALER_IDLE_MS) });
+        if (cancelled) {
+          detector.removeEventListener("change", onIdleChange);
+          return;
+        }
+        idleDetector = detector;
+        hasOsIdleRef.current = true;
+      } catch {
+        /* unsupported / permission dismissed — visible-CRM fallback only */
+      }
+    })();
 
     return () => {
       cancelled = true;
       clearInterval(timer);
       for (const name of events) window.removeEventListener(name, onInput, opts);
       window.removeEventListener("storage", onStorage);
-      clearBeat();
-      if (away.current) {
-        void supabase.rpc("report_dialer_activity", { p_away: false });
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onInput);
+      if (idleDetector && onIdleChange) {
+        try {
+          idleDetector.removeEventListener("change", onIdleChange);
+        } catch {
+          /* ignore */
+        }
       }
+      void clearAwayWithRetry();
     };
-  }, [inScreenshare, supabase]);
+  }, [monitoring, supabase]);
 
   return null;
 }

@@ -319,7 +319,7 @@ export default async function AgentDetailPage({
             <input type="hidden" name="agent_id" value={agent.id} />
             <button
               type="submit"
-              className="inline-flex h-8 items-center justify-center rounded-md border border-red-200 px-3 text-[13px] font-medium text-red-700 transition-colors hover:bg-red-50"
+              className="inline-flex h-8 items-center justify-center rounded-md border border-red-200 px-3 text-[13px] font-medium text-red-700 transition-colors hover:bg-red-50 dark:border-red-900/50 dark:text-red-300 dark:hover:bg-red-950/40"
             >
               Archive agent
             </button>

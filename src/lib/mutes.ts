@@ -20,6 +20,9 @@ type Snapshot = {
 
 const EMPTY: ReadonlySet<string> = new Set();
 let snapshot: Snapshot = { rooms: EMPTY, users: EMPTY };
+/** False until the first successful load, so chimes don't fire on a mute we haven't read yet. */
+let mutesLoaded = false;
+let loadSeq = 0;
 const listeners = new Set<() => void>();
 
 function publish(next: Snapshot) {
@@ -62,16 +65,22 @@ function writeLegacy(ids: string[]) {
   }
 }
 
+/** True once this browser has a mute snapshot. Chimes stay quiet until then. */
+export function areMutesLoaded(): boolean {
+  return mutesLoaded;
+}
+
 /**
  * Read the signed-in person's mutes. The first time on each browser it
  * also carries over rooms muted there before mutes moved to the server.
  */
 export async function loadMutes(): Promise<void> {
+  const seq = ++loadSeq;
   const supabase = createClient();
   const { data, error } = await supabase
     .from("notification_mutes")
     .select("room_id, muted_user_id");
-  if (error || !data) return;
+  if (error || !data || seq !== loadSeq) return;
 
   const rooms = new Set<string>();
   const users = new Set<string>();
@@ -96,7 +105,9 @@ export async function loadMutes(): Promise<void> {
   }
   writeLegacy(keep);
 
+  if (seq !== loadSeq) return;
   publish({ rooms, users });
+  mutesLoaded = true;
 }
 
 async function write(

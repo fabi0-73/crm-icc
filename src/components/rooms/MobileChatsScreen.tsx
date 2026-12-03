@@ -110,7 +110,7 @@ function ChatRow({ room }: { room: MyRoom }) {
                   e.stopPropagation();
                   void setPinned(room.room_id, !pinned);
                 }}
-                className="rounded p-0.5 text-muted hover:bg-mist hover:text-ink"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-muted hover:bg-mist hover:text-ink"
               >
                 {pinned ? (
                   <Pin className="size-3.5 fill-current text-brand-600" />

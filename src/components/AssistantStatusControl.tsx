@@ -85,7 +85,7 @@ export function AssistantStatusControl({ compact = false }: { compact?: boolean 
               }}
               className={`h-10 flex-1 rounded-xl border px-3 text-[13px] font-medium outline-none transition-colors disabled:opacity-50 ${
                 active
-                  ? "border-brand-500 bg-brand-500/10 text-brand-700"
+                  ? "border-brand-500 bg-brand-500/10 text-brand-700 dark:text-brand-300"
                   : "border-line bg-paper text-ink hover:border-brand-300"
               }`}
             >

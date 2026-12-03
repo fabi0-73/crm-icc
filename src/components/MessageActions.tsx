@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   CornerUpLeft,
   Eye,
@@ -16,6 +17,8 @@ import { ReactionEmojiPicker } from "@/components/ReactionEmojiPicker";
  * The hover/tap "⋯" affordance on a message bubble. On desktop it fades
  * in on hover of the surrounding `.group`; on mobile it is always tappable.
  * Delete asks for confirmation inline rather than through a browser dialog.
+ * The menu is portaled to document.body so the transcript overflow cannot
+ * clip the emoji picker or action list.
  */
 export function MessageActions({
   align,
@@ -53,14 +56,47 @@ export function MessageActions({
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    const place = () => {
+      const btn = rootRef.current;
+      const menu = menuRef.current;
+      if (!btn) return;
+      const br = btn.getBoundingClientRect();
+      const mw = canReact ? 17.5 * 16 : 10 * 16;
+      const mh = menu?.offsetHeight || (canReact ? 360 : 200);
+      const gap = 4;
+      let top = br.top - mh - gap;
+      if (top < 8) top = Math.min(br.bottom + gap, window.innerHeight - mh - 8);
+      let left = align === "right" ? br.right - mw : br.left;
+      left = Math.max(8, Math.min(left, window.innerWidth - mw - 8));
+      setPos({ top, left });
+    };
+    place();
+    // Re-measure after the menu paints so height is accurate.
+    const raf = requestAnimationFrame(place);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, align, canReact, confirming]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) {
-        setOpen(false);
-        setConfirming(false);
-      }
+      const t = e.target as Node;
+      if (rootRef.current?.contains(t) || menuRef.current?.contains(t)) return;
+      setOpen(false);
+      setConfirming(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -76,12 +112,140 @@ export function MessageActions({
     };
   }, [open]);
 
-  if (!canReply && !canEdit && !canDelete && !canPin && !canReact && !onSeenBy) return null;
+  if (!canReply && !canEdit && !canDelete && !canPin && !canReact && !onSeenBy)
+    return null;
 
   const close = () => {
     setOpen(false);
     setConfirming(false);
   };
+
+  const menu =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            style={
+              pos
+                ? { top: pos.top, left: pos.left }
+                : { top: -9999, left: -9999 }
+            }
+            className={`fixed z-[80] overflow-hidden rounded-xl border border-line/80 bg-paper py-1 shadow-lg ${
+              canReact ? "w-[17.5rem]" : "w-40"
+            }`}
+          >
+            {canReact && onReact && (
+              <div
+                className={
+                  canReply || canEdit || canPin || canDelete || onSeenBy
+                    ? "mb-1 border-b border-line"
+                    : ""
+                }
+                aria-label="React"
+              >
+                <ReactionEmojiPicker
+                  onPick={(emoji) => {
+                    close();
+                    onReact(emoji);
+                  }}
+                />
+              </div>
+            )}
+            {canReply && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  onReply();
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-ink hover:bg-mist"
+              >
+                <CornerUpLeft className="size-[16px] text-muted" />
+                Reply
+              </button>
+            )}
+            {onSeenBy && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  onSeenBy();
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-ink hover:bg-mist"
+              >
+                <Eye className="size-[16px] text-muted" />
+                Seen by
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  onEdit();
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-ink hover:bg-mist"
+              >
+                <Pencil className="size-[16px] text-muted" />
+                Edit
+              </button>
+            )}
+            {canPin && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  onTogglePin();
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-ink hover:bg-mist"
+              >
+                {pinned ? (
+                  <>
+                    <PinOff className="size-[16px] text-muted" />
+                    Unpin
+                  </>
+                ) : (
+                  <>
+                    <Pin className="size-[16px] text-muted" />
+                    Pin
+                  </>
+                )}
+              </button>
+            )}
+            {canDelete &&
+              (confirming ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    onDelete();
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                >
+                  <Trash2 className="size-[16px]" />
+                  Delete for sure?
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setConfirming(true)}
+                  className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                >
+                  <Trash2 className="size-[16px]" />
+                  Delete
+                </button>
+              ))}
+          </div>,
+          document.body,
+        )
+      : null;
 
   return (
     <div ref={rootRef} className="relative shrink-0">
@@ -95,123 +259,7 @@ export function MessageActions({
       >
         <MoreHorizontal className="size-[18px]" />
       </button>
-
-      {open && (
-        <div
-          role="menu"
-          className={`absolute bottom-full z-30 mb-1 overflow-hidden rounded-xl border border-line/80 bg-paper py-1 shadow-lg ${
-            canReact ? "w-[17.5rem]" : "w-40"
-          } ${align === "right" ? "right-0" : "left-0"}`}
-        >
-          {canReact && onReact && (
-            <div
-              className={
-                canReply || canEdit || canPin || canDelete || onSeenBy
-                  ? "mb-1 border-b border-line"
-                  : ""
-              }
-              aria-label="React"
-            >
-              <ReactionEmojiPicker
-                onPick={(emoji) => {
-                  close();
-                  onReact(emoji);
-                }}
-              />
-            </div>
-          )}
-          {canReply && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                close();
-                onReply();
-              }}
-              className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-ink hover:bg-mist"
-            >
-              <CornerUpLeft className="size-[16px] text-muted" />
-              Reply
-            </button>
-          )}
-          {onSeenBy && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                close();
-                onSeenBy();
-              }}
-              className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-ink hover:bg-mist"
-            >
-              <Eye className="size-[16px] text-muted" />
-              Seen by
-            </button>
-          )}
-          {canEdit && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                close();
-                onEdit();
-              }}
-              className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-ink hover:bg-mist"
-            >
-              <Pencil className="size-[16px] text-muted" />
-              Edit
-            </button>
-          )}
-          {canPin && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                close();
-                onTogglePin();
-              }}
-              className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-ink hover:bg-mist"
-            >
-              {pinned ? (
-                <>
-                  <PinOff className="size-[16px] text-muted" />
-                  Unpin
-                </>
-              ) : (
-                <>
-                  <Pin className="size-[16px] text-muted" />
-                  Pin
-                </>
-              )}
-            </button>
-          )}
-          {canDelete &&
-            (confirming ? (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  close();
-                  onDelete();
-                }}
-                className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] font-medium text-red-600 hover:bg-red-50"
-              >
-                <Trash2 className="size-[16px]" />
-                Delete for sure?
-              </button>
-            ) : (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => setConfirming(true)}
-                className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[14px] text-red-600 hover:bg-red-50"
-              >
-                <Trash2 className="size-[16px]" />
-                Delete
-              </button>
-            ))}
-        </div>
-      )}
+      {menu}
     </div>
   );
 }

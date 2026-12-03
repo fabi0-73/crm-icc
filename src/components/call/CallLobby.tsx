@@ -213,7 +213,7 @@ function LobbyToggle({
         type="button"
         onClick={onClick}
         className={`flex h-12 w-12 items-center justify-center rounded-full ${
-          active ? "bg-white text-ink" : "bg-white/15 text-white hover:bg-white/25"
+          active ? "bg-white text-[#1c1d21]" : "bg-white/15 text-white hover:bg-white/25"
         }`}
         aria-label={label}
         aria-pressed={active}

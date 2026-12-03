@@ -23,6 +23,7 @@ import {
   ensureRealtimeAuth,
   subscribeToAllMessageInserts,
   subscribeToMyMembershipChanges,
+  subscribeToMyMuteChanges,
 } from "@/lib/supabase/realtime";
 import {
   installAutoResume,
@@ -30,7 +31,12 @@ import {
   playMessageChime,
 } from "@/lib/call/tones";
 import { readNotifyPrefs } from "@/lib/notify-prefs";
-import { isRoomMuted, isUserMuted, loadMutes } from "@/lib/mutes";
+import {
+  areMutesLoaded,
+  isRoomMuted,
+  isUserMuted,
+  loadMutes,
+} from "@/lib/mutes";
 import { publicDisplayName } from "@/lib/display-name";
 import { notify } from "@/lib/notify";
 import { setTabBadge } from "@/lib/tab-badge";
@@ -48,6 +54,36 @@ function sortRooms(list: MyRoom[]): MyRoom[] {
     const bt = b.last_message_at ? Date.parse(b.last_message_at) : 0;
     return bt - at;
   });
+}
+
+function lastMessageAt(room: MyRoom): number {
+  const t = room.last_message_at ? Date.parse(room.last_message_at) : 0;
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/**
+ * Server snapshots can land after a live insert. Keep the row whose
+ * last_message_at is newer so a refresh doesn't roll the sidebar back.
+ * Other fields (name, pin, membership) still come from the snapshot.
+ */
+function mergeRoomLists(prev: MyRoom[], incoming: MyRoom[]): MyRoom[] {
+  const prevById = new Map(prev.map((r) => [r.room_id, r]));
+  return sortRooms(
+    incoming.map((next) => {
+      const existing = prevById.get(next.room_id);
+      if (!existing || lastMessageAt(existing) <= lastMessageAt(next)) {
+        return next;
+      }
+      return {
+        ...next,
+        last_message_at: existing.last_message_at,
+        last_message_body: existing.last_message_body,
+        last_message_kind: existing.last_message_kind,
+        last_message_sender: existing.last_message_sender,
+        unread_count: existing.unread_count,
+      };
+    }),
+  );
 }
 
 type RoomsContextValue = {
@@ -79,6 +115,56 @@ function activeRoomId(pathname: string): string | null {
   return m ? m[1] : null;
 }
 
+/**
+ * How often to refresh user_focus while the room stays open. The push
+ * sender treats a row older than two minutes as a closed tab, so this
+ * stays well inside that window and still allows a missed write.
+ */
+const FOCUS_REFRESH_MS = 45_000;
+
+/** Ordered so a blur's clear cannot be overwritten by an older refresh. */
+let focusWriteQueue: Promise<void> = Promise.resolve();
+let focusRpcMissing = false;
+let focusGeneration = 0;
+/** Set by the effect that is currently publishing a room, cleared on its cleanup. */
+let focusHeld = false;
+
+function enqueueUserFocus(
+  supabase: ReturnType<typeof createClient>,
+  roomId: string | null,
+) {
+  if (focusRpcMissing) return;
+  const generation = ++focusGeneration;
+  focusWriteQueue = focusWriteQueue
+    .then(async () => {
+      // A newer intent was queued (room change, blur). Don't apply this one.
+      if (focusRpcMissing || generation !== focusGeneration) return;
+      const { error } = await supabase.rpc("set_user_focus", {
+        p_room: roomId,
+      });
+      if (!error) return;
+      const code = (error as { code?: string }).code ?? "";
+      const missing =
+        code === "PGRST202" ||
+        code === "42883" ||
+        code === "42P01" ||
+        code === "PGRST205" ||
+        /set_user_focus|user_focus|schema cache/i.test(error.message ?? "");
+      // Migration not applied yet: keep the chat working and stop retrying.
+      if (missing) {
+        focusRpcMissing = true;
+        return;
+      }
+      console.warn("set_user_focus", error.message);
+    })
+    .catch((err: unknown) => {
+      console.warn(
+        "set_user_focus",
+        err instanceof Error ? err.message : err,
+      );
+    });
+}
+
 export function RoomsProvider({
   initialRooms,
   currentUserId,
@@ -100,7 +186,7 @@ export function RoomsProvider({
   activeRef.current = activeRoomId(pathname);
 
   useEffect(() => {
-    setRooms(initialRooms);
+    setRooms((prev) => mergeRoomLists(prev, initialRooms));
   }, [initialRooms]);
 
   const refetch = useCallback(async () => {
@@ -184,98 +270,108 @@ export function RoomsProvider({
       await ensureRealtimeAuth(supabase);
       if (cancelled) return;
       channel = subscribeToAllMessageInserts(supabase, (msg) => {
-        if (msg.sender_id === currentUserId) return;
-        // The chat that is open and on screen marks itself read (ChatRoom),
-        // and a read now counts as a delivery too — so a delivery receipt
-        // here would be a second write saying nothing new.
-        const readingItNow =
-          msg.room_id === activeRef.current &&
-          document.visibilityState === "visible";
-        // Only rooms this user belongs to: an admin's subscription also sees
-        // rooms they merely oversee, where there is no receipt to give.
-        if (
-          !readingItNow &&
-          msg.sender_id &&
-          roomsRef.current.some((r) => r.room_id === msg.room_id)
-        ) {
-          markDelivered(msg.room_id, msg.created_at);
-        }
-        // Someone else's message that you are not currently reading:
-        // another room, or this room while the tab is hidden/unfocused.
-        // System notices ("X joined") stay silent.
-        const notLooking =
-          msg.room_id !== activeRef.current ||
-          document.visibilityState !== "visible" ||
-          !document.hasFocus();
-        // A muted conversation, or a muted person anywhere, stays silent.
-        const muted =
-          isRoomMuted(msg.room_id) ||
-          Boolean(msg.sender_id && isUserMuted(msg.sender_id));
-        if (msg.kind !== "system" && notLooking && !muted) {
-          const prefs = readNotifyPrefs();
-          const mentions = (msg.metadata as { mentions?: string[] } | null)
-            ?.mentions;
-          const mentioned =
-            Array.isArray(mentions) && mentions.includes(currentUserId);
-          // @mentions keep their own switch so muting the room's general
-          // sound doesn't silence someone calling you out by name. A room
-          // the user muted (isRoomMuted) stays fully silent — no chime and
-          // no pop-up — regardless of the global switches.
-          if (mentioned ? prefs.mentions : prefs.messages) {
-            if (mentioned) playMentionChime();
-            else playMessageChime();
-            const room = prev_find(msg.room_id);
-            const preview =
-              msg.kind === "file" ? "Sent an attachment" : msg.body.slice(0, 140);
-            // OS toast while the PWA is open (other room / unfocused). On iOS,
-            // lock-screen alerts come from Web Push; in-use alerts must also
-            // go through the service worker (see notify()), because
-            // `new Notification()` is unreliable while the Home Screen app is
-            // open. When the PWA is hidden/closed, Web Push still delivers.
-            if (document.visibilityState === "visible") {
-              void (async () => {
-                const isDm = room?.type === "dm";
-                let body = preview;
-                if (!isDm && msg.sender_id) {
-                  const cacheKey = `${msg.room_id}:${msg.sender_id}`;
-                  let sender = senderNameCache.get(cacheKey);
-                  if (!sender) {
-                    const [{ data }, { data: aliasRow }] = await Promise.all([
-                      supabase
-                        .from("profiles")
-                        .select("full_name, public_name, role")
-                        .eq("id", msg.sender_id)
-                        .maybeSingle(),
-                      supabase
-                        .from("room_member_aliases")
-                        .select("alias")
-                        .eq("room_id", msg.room_id)
-                        .eq("user_id", msg.sender_id)
-                        .maybeSingle(),
-                    ]);
-                    sender = data
-                      ? publicDisplayName({
-                          ...(data as {
-                            full_name: string;
-                            public_name: string | null;
-                            role: string | null;
-                          }),
-                          room_alias:
-                            (aliasRow as { alias?: string } | null)?.alias ??
-                            null,
-                        })
-                      : "Someone";
-                    senderNameCache.set(cacheKey, sender);
+        const mine = msg.sender_id === currentUserId;
+        // Own inserts still refresh this room's preview and sort. They do
+        // not badge it and they do not chime — delivery and sound are for
+        // everyone else's messages. Typing stays on the room channel.
+        if (!mine) {
+          // The chat that is open and on screen marks itself read (ChatRoom),
+          // and a read now counts as a delivery too — so a delivery receipt
+          // here would be a second write saying nothing new.
+          const readingItNow =
+            msg.room_id === activeRef.current &&
+            document.visibilityState === "visible";
+          // Only rooms this user belongs to: an admin's subscription also sees
+          // rooms they merely oversee, where there is no receipt to give.
+          if (
+            !readingItNow &&
+            msg.sender_id &&
+            roomsRef.current.some((r) => r.room_id === msg.room_id)
+          ) {
+            markDelivered(msg.room_id, msg.created_at);
+          }
+          // Someone else's message that you are not currently reading:
+          // another room, or this room while the tab is hidden/unfocused.
+          // System notices ("X joined") stay silent.
+          const notLooking =
+            msg.room_id !== activeRef.current ||
+            document.visibilityState !== "visible" ||
+            !document.hasFocus();
+          // A muted conversation, or a muted person anywhere, stays silent.
+          // Until the mute snapshot has loaded, stay silent too — an empty
+          // cache would chime rooms this person has muted.
+          const muted =
+            !areMutesLoaded() ||
+            isRoomMuted(msg.room_id) ||
+            Boolean(msg.sender_id && isUserMuted(msg.sender_id));
+          if (msg.kind !== "system" && notLooking && !muted) {
+            const prefs = readNotifyPrefs();
+            const mentions = (msg.metadata as { mentions?: string[] } | null)
+              ?.mentions;
+            const mentioned =
+              Array.isArray(mentions) && mentions.includes(currentUserId);
+            // @mentions keep their own switch so muting the room's general
+            // sound doesn't silence someone calling you out by name. A room
+            // the user muted (isRoomMuted) stays fully silent — no chime and
+            // no pop-up — regardless of the global switches.
+            if (mentioned ? prefs.mentions : prefs.messages) {
+              if (mentioned) playMentionChime();
+              else playMessageChime();
+              const room = prev_find(msg.room_id);
+              const preview =
+                msg.kind === "file"
+                  ? "Sent an attachment"
+                  : msg.body.slice(0, 140);
+              // OS toast while the PWA is open (other room / unfocused). On iOS,
+              // lock-screen alerts come from Web Push; in-use alerts must also
+              // go through the service worker (see notify()), because
+              // `new Notification()` is unreliable while the Home Screen app is
+              // open. When the PWA is hidden/closed, Web Push still delivers.
+              if (document.visibilityState === "visible") {
+                void (async () => {
+                  const isDm = room?.type === "dm";
+                  let body = preview;
+                  if (!isDm && msg.sender_id) {
+                    const cacheKey = `${msg.room_id}:${msg.sender_id}`;
+                    let sender = senderNameCache.get(cacheKey);
+                    if (!sender) {
+                      const [{ data }, { data: aliasRow }] = await Promise.all([
+                        supabase
+                          .from("profiles")
+                          .select("full_name, public_name, role")
+                          .eq("id", msg.sender_id)
+                          .maybeSingle(),
+                        supabase
+                          .from("room_member_aliases")
+                          .select("alias")
+                          .eq("room_id", msg.room_id)
+                          .eq("user_id", msg.sender_id)
+                          .maybeSingle(),
+                      ]);
+                      sender = data
+                        ? publicDisplayName({
+                            ...(data as {
+                              full_name: string;
+                              public_name: string | null;
+                              role: string | null;
+                            }),
+                            room_alias:
+                              (aliasRow as { alias?: string } | null)?.alias ??
+                              null,
+                          })
+                        : "Someone";
+                      senderNameCache.set(cacheKey, sender);
+                    }
+                    body = `${sender}: ${preview}`.slice(0, 140);
                   }
-                  body = `${sender}: ${preview}`.slice(0, 140);
-                }
-                notify({
-                  title: room?.display_name || "New message",
-                  body,
-                  tag: `room-${msg.room_id}`,
-                  url: `/rooms/${msg.room_id}`,
-                });
-              })();
+                  notify({
+                    title: room?.display_name || "New message",
+                    body,
+                    tag: `room-${msg.room_id}`,
+                    url: `/rooms/${msg.room_id}`,
+                  });
+                })();
+              }
             }
           }
         }
@@ -290,7 +386,8 @@ export function RoomsProvider({
           const next = [...prev];
           const room = { ...next[idx] };
           // The open room is already being read — don't inflate its badge.
-          if (room.room_id !== activeRef.current) {
+          // A message you sent is not unread for you.
+          if (!mine && room.room_id !== activeRef.current) {
             room.unread_count += 1;
           }
           // Today-left badge comes from the server; don't invent a total.
@@ -370,11 +467,100 @@ export function RoomsProvider({
     });
   }, [pathname, refetch]);
 
-  // Mutes are per person and shared across devices; load them once here,
-  // the one provider every signed-in screen sits under.
+  // Tell the push sender which room this tab is actually reading. A fresh
+  // row suppresses the Web Push for that room; blur, hide, or leaving the
+  // shell clears it. A tab that is not looking does not write, so a
+  // background tab cannot clear the room the focused tab has open.
+  // The service worker still shows notifications that are sent.
   useEffect(() => {
-    void loadMutes();
-  }, []);
+    let wasLooking = false;
+
+    const roomIfLooking = (): string | null => {
+      const roomId = activeRef.current;
+      if (
+        roomId &&
+        document.visibilityState === "visible" &&
+        document.hasFocus()
+      ) {
+        return roomId;
+      }
+      return null;
+    };
+
+    const publish = () => {
+      const roomId = roomIfLooking();
+      if (roomId) {
+        wasLooking = true;
+        focusHeld = true;
+        enqueueUserFocus(supabase, roomId);
+        return;
+      }
+      if (!wasLooking) return;
+      wasLooking = false;
+      focusHeld = false;
+      enqueueUserFocus(supabase, null);
+    };
+
+    publish();
+    const timer = setInterval(() => {
+      const roomId = roomIfLooking();
+      if (!roomId) return;
+      wasLooking = true;
+      focusHeld = true;
+      enqueueUserFocus(supabase, roomId);
+    }, FOCUS_REFRESH_MS);
+
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
+      publish();
+    };
+
+    window.addEventListener("focus", publish);
+    window.addEventListener("blur", publish);
+    document.addEventListener("visibilitychange", publish);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", publish);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", publish);
+      window.removeEventListener("blur", publish);
+      document.removeEventListener("visibilitychange", publish);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", publish);
+      const holding = wasLooking;
+      wasLooking = false;
+      if (holding) focusHeld = false;
+      // Pathname changes remount this effect before the microtask. If the
+      // next one is still looking it sets focusHeld again and this clear
+      // is skipped; leaving the room or the shell is what writes null.
+      queueMicrotask(() => {
+        if (holding && !focusHeld) enqueueUserFocus(supabase, null);
+      });
+    };
+  }, [supabase, pathname]);
+
+  // Mutes are per person and shared across devices. Load them before
+  // treating the snapshot as ready, then follow this user's rows so a
+  // mute on another device lands here. This channel is not the room
+  // channel, so typing broadcasts are left alone.
+  useEffect(() => {
+    let channel: ReturnType<typeof subscribeToMyMuteChanges> | null = null;
+    let cancelled = false;
+    (async () => {
+      await loadMutes();
+      if (cancelled) return;
+      await ensureRealtimeAuth(supabase);
+      if (cancelled) return;
+      channel = subscribeToMyMuteChanges(supabase, currentUserId, () => {
+        void loadMutes();
+      });
+    })();
+    return () => {
+      cancelled = true;
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [supabase, currentUserId]);
 
   // Long-lived tabs self-heal on focus (mirrors ChatRoom's pattern), which
   // also picks up mutes changed on another device.

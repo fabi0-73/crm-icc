@@ -80,7 +80,10 @@ export function RoomSearch({
           .eq("room_id", roomId)
           .is("deleted_at", null)
           .neq("kind", "system")
-          .ilike("body", `%${q}%`)
+          .ilike(
+            "body",
+            `%${q.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`,
+          )
           .order("created_at", { ascending: false })
           .limit(MAX_RESULTS);
         if (runId.current !== mine) return;
@@ -227,7 +230,7 @@ export function RoomSearch({
                     </span>
                     <span className="mt-0.5 block truncate text-[13px] text-muted">
                       {ex.before}
-                      <mark className="rounded bg-amber-200/80 px-0.5 text-ink">
+                      <mark className="rounded bg-amber-200/80 px-0.5 text-[#1c1d21] dark:bg-amber-400/30 dark:text-amber-100">
                         {ex.hit}
                       </mark>
                       {ex.after}

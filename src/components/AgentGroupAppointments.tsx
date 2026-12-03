@@ -17,6 +17,7 @@ export type AppointmentRow = {
   appt_time: string;
   appt_tz: string | null;
   status: string | null;
+  status_comment: string | null;
   dialer: string;
 };
 
@@ -124,6 +125,7 @@ type RpcRow = {
   appt_time: string;
   appt_tz: string | null;
   status: string | null;
+  status_comment: string | null;
   booked_by: string | null;
 };
 
@@ -210,9 +212,12 @@ function SortHeader({
 export function AgentGroupAppointments({
   roomId,
   canComment,
+  canExport = false,
 }: {
   roomId: string;
   canComment: boolean;
+  /** Managers, admins, and owners may download Excel/CSV. */
+  canExport?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [period, setPeriod] = useState<Period>("all");
@@ -261,6 +266,7 @@ export function AgentGroupAppointments({
         appt_time: r.appt_time,
         appt_tz: r.appt_tz,
         status: r.status,
+        status_comment: r.status_comment,
         dialer: r.booked_by ?? "",
       })),
     );
@@ -318,7 +324,7 @@ export function AgentGroupAppointments({
 
   const exportQuery = [
     `room=${roomId}`,
-    `period=${period}`,
+    `period=${listPeriod}`,
     assistantFilter
       ? `dialer=${encodeURIComponent(assistantFilter)}`
       : null,
@@ -403,20 +409,24 @@ export function AgentGroupAppointments({
             Search
           </button>
         ) : null}
-        <a
-          href={`/api/appointments/export?${exportQuery}`}
-          download
-          className="inline-flex h-8 items-center rounded-full bg-brand-600 px-3 text-[12px] font-semibold text-white hover:bg-brand-700"
-        >
-          Excel
-        </a>
-        <a
-          href={`/api/appointments/export?${exportQuery}&format=csv`}
-          download
-          className="inline-flex h-8 items-center rounded-full bg-mist px-3 text-[12px] font-semibold text-ink hover:bg-line"
-        >
-          CSV
-        </a>
+        {canExport && (
+          <a
+            href={`/api/appointments/export?${exportQuery}`}
+            download
+            className="inline-flex h-8 items-center rounded-full bg-brand-600 px-3 text-[12px] font-semibold text-white hover:bg-brand-700"
+          >
+            Excel
+          </a>
+        )}
+        {canExport && (
+          <a
+            href={`/api/appointments/export?${exportQuery}&format=csv`}
+            download
+            className="inline-flex h-8 items-center rounded-full bg-mist px-3 text-[12px] font-semibold text-ink hover:bg-line"
+          >
+            CSV
+          </a>
+        )}
       </div>
 
       {searchOpen && (
@@ -464,7 +474,9 @@ export function AgentGroupAppointments({
               : `${shown.length} ${shown.length === 1 ? "appointment" : "appointments"}`}
       </p>
 
-      {error && <p className="px-4 pt-2 text-sm text-red-700">{error}</p>}
+      {error && (
+        <p className="px-4 pt-2 text-sm text-red-700 dark:text-red-400">{error}</p>
+      )}
 
       {!loading && shown.length === 0 ? (
         <p className="px-4 py-10 text-center text-sm text-muted">
@@ -475,7 +487,107 @@ export function AgentGroupAppointments({
               : "No appointments in this period."}
         </p>
       ) : (
-        <div className="overflow-x-auto">
+        <>
+        <div className="space-y-3 px-3 pb-4 sm:hidden">
+          {shown.map((r) => {
+            const notes = comments.filter((c) => c.appointment_id === r.id);
+            return (
+              <article
+                key={r.id}
+                className="rounded-2xl border border-line bg-paper p-3 shadow-sm"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-[14px] font-semibold text-ink">
+                      {r.client_name || "—"}
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-muted">
+                      {day(r.appt_date)} · {hour(r.appt_time, r.appt_tz)}
+                    </p>
+                  </div>
+                  <AppointmentStatusSelect
+                    id={r.id}
+                    initial={r.status}
+                    initialComment={r.status_comment}
+                  />
+                </div>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
+                  <div>
+                    <dt className="text-muted">Policy</dt>
+                    <dd className="text-ink">{r.policy_number || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted">Dialer</dt>
+                    <dd className="truncate text-ink">{r.dialer || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted">Booked</dt>
+                    <dd className="text-ink">{day(r.booked_on)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted">Phone</dt>
+                    <dd>
+                      <a
+                        href={`tel:${r.phone}`}
+                        className="text-brand-700 hover:underline dark:text-brand-300"
+                      >
+                        {r.phone}
+                      </a>
+                    </dd>
+                  </div>
+                </dl>
+                <div className="mt-3 border-t border-line pt-2">
+                  <p className="text-[12px] font-medium text-muted">Comments</p>
+                  {notes.length === 0 ? (
+                    <p className="mt-1 text-[13px] text-muted">No comments.</p>
+                  ) : (
+                    <ul className="mt-1 space-y-1">
+                      {notes.map((c) => (
+                        <li key={c.id} className="text-[13px] text-ink">
+                          <span className="font-medium">{c.author_name}: </span>
+                          {c.body}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {canComment && (
+                    <div className="mt-2 flex gap-2">
+                      <Input
+                        aria-label="Comment"
+                        value={drafts[r.id] ?? ""}
+                        maxLength={2000}
+                        onChange={(e) =>
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [r.id]: e.target.value,
+                          }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void addComment(r.id);
+                          }
+                        }}
+                        placeholder="Add a comment"
+                      />
+                      <button
+                        type="button"
+                        disabled={
+                          busyId === r.id || !(drafts[r.id] ?? "").trim()
+                        }
+                        onClick={() => void addComment(r.id)}
+                        className="h-10 shrink-0 rounded-full bg-brand-600 px-4 text-[13px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                      >
+                        {busyId === r.id ? "Saving…" : "Add"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+        <div className="hidden overflow-x-auto sm:block">
           <table className="w-full min-w-[860px] text-left text-[13px]">
             <thead className="border-b border-line bg-mist/50 text-[12px] text-muted">
               <tr>
@@ -567,7 +679,11 @@ export function AgentGroupAppointments({
                         {hour(r.appt_time, r.appt_tz)}
                       </td>
                       <td className="px-3 py-2">
-                        <AppointmentStatusSelect id={r.id} initial={r.status} />
+                        <AppointmentStatusSelect
+                          id={r.id}
+                          initial={r.status}
+                          initialComment={r.status_comment}
+                        />
                       </td>
                       <td className="px-4 py-2">{r.dialer || "—"}</td>
                     </tr>
@@ -626,6 +742,7 @@ export function AgentGroupAppointments({
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

@@ -13,7 +13,9 @@ export default async function AgentsPage() {
     .order("display_name");
 
   if (error) {
-    return <div className="p-6 text-sm text-red-700">{error.message}</div>;
+    return (
+      <div className="p-6 text-sm text-red-700 dark:text-red-400">{error.message}</div>
+    );
   }
 
   const { data: counts } = await supabase.rpc("agent_appointment_counts");

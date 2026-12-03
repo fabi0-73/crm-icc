@@ -17,25 +17,44 @@ type BreakRow = {
   break_minutes: number;
 };
 
-function tiraneToday(): string {
-  return new Intl.DateTimeFormat("en-CA", {
+/** Shift day in Europe/Tirane (noon starts a new day) — matches private.shift_day. */
+function tiraneShiftDay(d = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Europe/Tirane",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const pick = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "";
+  let year = Number(pick("year"));
+  let month = Number(pick("month"));
+  let day = Number(pick("day"));
+  let hour = Number(pick("hour"));
+  if (hour === 24) hour = 0;
+  if (hour < 12) {
+    const prev = new Date(Date.UTC(year, month - 1, day));
+    prev.setUTCDate(prev.getUTCDate() - 1);
+    year = prev.getUTCFullYear();
+    month = prev.getUTCMonth() + 1;
+    day = prev.getUTCDate();
+  }
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 /**
- * Managers / admins / owners: who was on break on one day, and for how long.
- * Defaults to today. No other period filters.
+ * Managers / admins / owners: Break list for one shift day.
+ * Today = people currently on Break. Past days = who had break time that day.
  */
 export function AssistantStatusBoard({ dark = false }: { dark?: boolean }) {
   const { canView } = useAssistantStatuses();
   const supabase = useMemo(() => createClient(), []);
   const [open, setOpen] = useState(true);
-  const [day, setDay] = useState(tiraneToday);
+  const [day, setDay] = useState(tiraneShiftDay);
   const [rows, setRows] = useState<BreakRow[]>([]);
+  const isToday = day === tiraneShiftDay();
 
   const load = useCallback(async () => {
     if (!canView || !day) return;
@@ -48,10 +67,10 @@ export function AssistantStatusBoard({ dark = false }: { dark?: boolean }) {
   }, [load]);
 
   useEffect(() => {
-    if (!canView || day !== tiraneToday()) return;
+    if (!canView || !isToday) return;
     const id = window.setInterval(() => void load(), 30_000);
     return () => window.clearInterval(id);
-  }, [canView, day, load]);
+  }, [canView, isToday, load]);
 
   if (!canView) return null;
 
@@ -89,7 +108,9 @@ export function AssistantStatusBoard({ dark = false }: { dark?: boolean }) {
             />
           </label>
           {rows.length === 0 ? (
-            <p className={`px-1 py-1 text-[12px] ${empty}`}>Nobody on break</p>
+            <p className={`px-1 py-1 text-[12px] ${empty}`}>
+              {isToday ? "Nobody on break" : "No breaks this day"}
+            </p>
           ) : (
             <ul className="space-y-0.5">
               {rows.map((r) => {

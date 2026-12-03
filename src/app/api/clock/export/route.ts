@@ -53,13 +53,11 @@ export async function GET(request: Request) {
     { header: "Emer Mbiemer", width: 28 },
     { header: "Ne Pune", width: 12 },
     { header: "Ne pushim", width: 12 },
-    { header: "Jashte Pune", width: 12 },
   ];
   const cells: Cell[][] = rows.map((r) => [
     r.full_name,
     formatMinutes(r.working_minutes),
     formatMinutes(r.break_minutes),
-    formatMinutes(r.off_work_minutes),
   ]);
 
   const span =

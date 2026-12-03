@@ -43,7 +43,7 @@ export function CredentialsPanel({
 }) {
   return (
     <div className="space-y-4">
-      <div className="rounded-md bg-emerald-50 px-3 py-2.5 text-sm text-emerald-700">
+      <div className="rounded-md bg-emerald-50 px-3 py-2.5 text-sm text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
         <p>{message ?? "Account ready. Share these — shown only once:"}</p>
         <div className="mt-2 space-y-1.5">
           <CopyRow label="Username" value={credentials.username} />

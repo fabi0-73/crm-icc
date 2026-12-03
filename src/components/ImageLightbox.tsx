@@ -44,7 +44,7 @@ export function ImageLightbox({
         type="button"
         onClick={onClose}
         aria-label="Close image"
-        className="absolute right-3 top-3 rounded-full bg-white/10 p-2 text-white transition-colors hover:bg-white/20"
+        className="absolute right-3 top-[max(0.75rem,env(safe-area-inset-top))] rounded-full bg-white/10 p-2 text-white transition-colors hover:bg-white/20"
       >
         <X className="size-5" />
       </button>
@@ -63,7 +63,7 @@ export function ImageLightbox({
         target="_blank"
         rel="noopener noreferrer"
         onClick={(e) => e.stopPropagation()}
-        className="absolute bottom-4 left-1/2 max-w-[80%] -translate-x-1/2 truncate rounded-full bg-white/10 px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-white/20"
+        className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 max-w-[80%] -translate-x-1/2 truncate rounded-full bg-white/10 px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-white/20"
       >
         Open original
       </a>

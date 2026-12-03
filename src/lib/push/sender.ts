@@ -12,6 +12,10 @@
  * Deliberately best-effort and self-contained: any failure is logged and
  * swallowed so it can never take down the web server. Disabled (no-op) unless
  * the VAPID env is present.
+ *
+ * Message pushes are skipped for a recipient whose user_focus row says they
+ * have that room open and the row is under two minutes old. Call rings are
+ * unchanged. A missing table does not drop the push.
  */
 
 import {
@@ -40,7 +44,17 @@ type SignalRow = {
     fromName?: string;
     group?: boolean;
     joining?: boolean;
+    reason?: string;
   } | null;
+};
+
+/** Ring dedupe + answered-call memory for missed-call pushes. */
+type CallPushGate = {
+  alreadyNotified: (key: string) => boolean;
+  wasNotified: (key: string) => boolean;
+  clearNotified: (key: string) => void;
+  markAnswered: (key: string) => void;
+  wasAnswered: (key: string) => boolean;
 };
 
 type PushPayload = {
@@ -102,19 +116,44 @@ export function startPushSender(): void {
   // Incoming-call invites are re-sent every ~3s (and once per invitee), so
   // dedupe by call+recipient to send exactly one ring push per person.
   const notifiedInvites = new Map<string, number>();
+  // call_id:user keys we have seen an accept/answer for. Must outlive the
+  // ring dedupe window — a hangup after a long call is still not a miss.
+  const answeredInvites = new Map<string, number>();
   const INVITE_TTL_MS = 60_000;
-  const alreadyNotified = (key: string): boolean => {
+  const ANSWERED_TTL_MS = 12 * 60 * 60 * 1000;
+  const sweep = (map: Map<string, number>, ttl: number) => {
     const now = Date.now();
-    for (const [k, ts] of notifiedInvites) {
-      if (now - ts > INVITE_TTL_MS) notifiedInvites.delete(k);
+    for (const [k, ts] of map) {
+      if (now - ts > ttl) map.delete(k);
     }
+  };
+  const alreadyNotified = (key: string): boolean => {
+    sweep(notifiedInvites, INVITE_TTL_MS);
     if (notifiedInvites.has(key)) return true;
-    notifiedInvites.set(key, now);
+    notifiedInvites.set(key, Date.now());
     return false;
   };
   /** Did we actually ring this person for this call? Gates the missed-call
    *  replacement so we never invent one for a call they were never rung for. */
   const wasNotified = (key: string): boolean => notifiedInvites.has(key);
+  const clearNotified = (key: string): void => {
+    notifiedInvites.delete(key);
+  };
+  const markAnswered = (key: string): void => {
+    sweep(answeredInvites, ANSWERED_TTL_MS);
+    answeredInvites.set(key, Date.now());
+  };
+  const wasAnswered = (key: string): boolean => {
+    sweep(answeredInvites, ANSWERED_TTL_MS);
+    return answeredInvites.has(key);
+  };
+  const callGate: CallPushGate = {
+    alreadyNotified,
+    wasNotified,
+    clearNotified,
+    markAnswered,
+    wasAnswered,
+  };
 
   // `supabase` above stays for the database lookups and cleanup; the realtime
   // subscription gets its own disposable clients (see keepSubscribed).
@@ -142,12 +181,9 @@ export function startPushSender(): void {
           { event: "INSERT", schema: "public", table: "call_signals" },
           (payload) => {
             if (!live()) return;
-            void onCallSignal(
-              supabase,
-              payload.new as SignalRow,
-              alreadyNotified,
-              wasNotified,
-            ).catch((e) => console.warn("[push] call handler failed:", e?.message ?? e));
+            void onCallSignal(supabase, payload.new as SignalRow, callGate).catch(
+              (e) => console.warn("[push] call handler failed:", e?.message ?? e),
+            );
           },
         )
         .on(
@@ -319,6 +355,41 @@ export function keepSubscribed(opts: {
   };
 }
 
+/** Open-and-focused rows older than this are a closed or crashed tab. */
+const FOCUS_FRESH_MS = 2 * 60 * 1000;
+
+/**
+ * Recipients currently looking at this room. Empty on any error so a
+ * missing migration still notifies everyone.
+ */
+async function usersFocusedOnRoom(
+  supabase: SupabaseClient,
+  userIds: string[],
+  roomId: string,
+): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  try {
+    const since = new Date(Date.now() - FOCUS_FRESH_MS).toISOString();
+    const { data, error } = await supabase
+      .from("user_focus")
+      .select("user_id")
+      .in("user_id", userIds)
+      .eq("room_id", roomId)
+      .gte("updated_at", since);
+    if (error) {
+      console.warn("[push] user_focus lookup skipped:", error.message);
+      return new Set();
+    }
+    return new Set((data ?? []).map((r: { user_id: string }) => r.user_id));
+  } catch (err) {
+    console.warn(
+      "[push] user_focus lookup skipped:",
+      err instanceof Error ? err.message : err,
+    );
+    return new Set();
+  }
+}
+
 /** New chat message → push everyone in the room except the sender. */
 async function onMessage(
   supabase: SupabaseClient,
@@ -363,11 +434,16 @@ async function onMessage(
 
   // Skip whoever muted this conversation or this sender (notification_mutes;
   // the in-app sound and pop-up honour the same rows). Calls are unaffected.
-  const { data: mutes } = await supabase
-    .from("notification_mutes")
-    .select("user_id")
-    .in("user_id", everyone)
-    .or(`room_id.eq.${msg.room_id},muted_user_id.eq.${msg.sender_id}`);
+  // Focus is read in the same round trip: a person already looking at this
+  // room does not need a second Web Push.
+  const [{ data: mutes }, focused] = await Promise.all([
+    supabase
+      .from("notification_mutes")
+      .select("user_id")
+      .in("user_id", everyone)
+      .or(`room_id.eq.${msg.room_id},muted_user_id.eq.${msg.sender_id}`),
+    usersFocusedOnRoom(supabase, everyone, msg.room_id),
+  ]);
   const muted = new Set(
     (mutes ?? []).map((m: { user_id: string }) => m.user_id),
   );
@@ -398,12 +474,15 @@ async function onMessage(
     const { data: reviewers } = await supabase
       .from("profiles")
       .select("id")
-      .in("role", ["admin", "manager"])
+      .in("role", ["admin", "owner", "manager"])
       .eq("is_active", true)
       .in("id", recipients);
     audience = (reviewers ?? []).map((a: { id: string }) => a.id);
     if (audience.length === 0) return;
   }
+
+  const toPush = audience.filter((id) => !focused.has(id));
+  if (toPush.length === 0) return;
 
   const preview = msg.kind === "file" ? "📎 Attachment" : (msg.body ?? "");
   const title = isDm ? senderName : roomName || "New message";
@@ -411,7 +490,7 @@ async function onMessage(
 
   await sendToUsers(
     supabase,
-    audience,
+    toPush,
     withIcons({
       title,
       body,
@@ -426,8 +505,7 @@ async function onMessage(
 async function onCallSignal(
   supabase: SupabaseClient,
   row: SignalRow,
-  alreadyNotified: (key: string) => boolean,
-  wasNotified: (key: string) => boolean,
+  gate: CallPushGate,
 ): Promise<void> {
   if (!row || !row.to_user || !row.call_id) return;
   const p = row.payload ?? {};
@@ -443,13 +521,34 @@ async function onCallSignal(
     return data ? publicDisplayName(data as { full_name: string; public_name: string | null }) : "Someone";
   };
 
-  // The caller gave up or cancelled. A closed device has nothing running to
-  // clear the persistent "Incoming call" alert, so replace it (same tag) with
-  // a quiet "Missed call" — that both clears the ring and says what happened.
-  // Only for someone we actually rang, so a normal end-of-call hangup between
-  // people who already talked doesn't invent a missed call.
+  // Accept. The DB kind is `answer` (callee → caller); `accept` is handled
+  // the same way. Mark both ends: the invitee is from_user on answer, while
+  // a hangup that should be suppressed is addressed to that same user.
+  if (row.kind === "answer" || row.kind === "accept") {
+    gate.markAnswered(`${row.call_id}:${row.from_user}`);
+    gate.markAnswered(`${row.call_id}:${row.to_user}`);
+    return;
+  }
+
+  // Replace a still-ringing "Incoming call" with a quiet "Missed call" only
+  // when this person was rung and never picked up. An answered call, a group
+  // leave (payload.group), or a hangup for any other reason must not.
   if (row.kind === "hangup") {
-    if (!wasNotified(`${row.call_id}:${row.to_user}`)) return;
+    const key = `${row.call_id}:${row.to_user}`;
+    if (!gate.wasNotified(key)) return;
+    if (gate.wasAnswered(key)) {
+      gate.clearNotified(key);
+      return;
+    }
+    if (p.group) {
+      gate.clearNotified(key);
+      return;
+    }
+    if (p.reason && p.reason !== "timeout" && p.reason !== "cancel") {
+      gate.clearNotified(key);
+      return;
+    }
+    gate.clearNotified(key);
     const caller = await callerName();
     await sendToUsers(
       supabase,
@@ -467,7 +566,7 @@ async function onCallSignal(
 
   if (row.kind !== "invite") return;
   if (p.joining) return; // a presence announcement, not a fresh ring
-  if (alreadyNotified(`${row.call_id}:${row.to_user}`)) return;
+  if (gate.alreadyNotified(`${row.call_id}:${row.to_user}`)) return;
 
   const caller = await callerName();
   const body = p.group ? `${caller} started a group call` : `${caller} is calling`;

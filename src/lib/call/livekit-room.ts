@@ -91,10 +91,13 @@ function syncStream(
   const audioPubs = publications.filter((p) => p.kind === Track.Kind.Audio);
   const muted =
     audioPubs.length > 0 && audioPubs.every((p) => p.isMuted);
+  // Sharing = they published a screen track. Do NOT require a live subscribed
+  // MediaStreamTrack: minimize/pause disables remote screen layers and would
+  // briefly clear `sharing`, which re-fired idle "away" toasts for supervisors.
   const sharing = publications.some(
     (p) =>
       p.source === Track.Source.ScreenShare &&
-      p.track?.mediaStreamTrack?.readyState === "live",
+      p.track?.mediaStreamTrack?.readyState !== "ended",
   );
 
   for (const pub of publications) {
@@ -107,16 +110,22 @@ function syncStream(
   const videos = publications.filter(
     (p) => p.kind === Track.Kind.Video && p.track?.mediaStreamTrack,
   );
-  const screen = videos.find((p) => p.source === Track.Source.ScreenShare);
+  const liveScreen = videos.find(
+    (p) =>
+      p.source === Track.Source.ScreenShare &&
+      p.track?.mediaStreamTrack?.readyState === "live",
+  );
   const liveCam = videos.find(
     (p) =>
       p.source !== Track.Source.ScreenShare &&
       p.track?.mediaStreamTrack?.readyState === "live",
   );
-  // Screen wins so the <video> element is not stuck on the camera track.
-  // A live screen counts even while LiveKit still reports the pub muted
-  // (common until the first frame).
-  const display = screen ?? liveCam ?? videos[0];
+  // A live screen wins so the tile is not stuck on the camera. A screen
+  // publication whose track has ended must not cover a live camera — that
+  // is the frozen frame after a share stops or the tab wakes. A live screen
+  // still counts while LiveKit reports the pub muted (common until the
+  // first frame).
+  const display = liveScreen ?? liveCam ?? videos[0];
   if (display?.track?.mediaStreamTrack) {
     wanted.set(
       display.track.mediaStreamTrack.id,
@@ -363,7 +372,43 @@ export async function connectCallRoom(opts: {
    */
   const pageHidden = () =>
     typeof document !== "undefined" && document.visibilityState === "hidden" && !recordingOn;
-  const onVisibility = () => applyVideoPlan(lastPeers);
+  // True after we actually paused video for a hidden tab. Recording never
+  // sets this: pageHidden() stays false, so the capture is left alone.
+  let videosPausedForHide = pageHidden();
+  const onVisibility = () => {
+    const hidden = pageHidden();
+    if (hidden) {
+      videosPausedForHide = true;
+      applyVideoPlan(lastPeers);
+      return;
+    }
+    const resume = videosPausedForHide;
+    videosPausedForHide = false;
+    applyVideoPlan(lastPeers);
+    if (!resume) return;
+    // Subscriptions were paused while the tab was hidden. Turn back on what
+    // the current view wants, then bounce those so a frozen decoder restarts.
+    // Skip the bounce while recording — disabling the subscription blanks the
+    // tab capture.
+    if (!recordingOn) {
+      room.remoteParticipants.forEach((participant) => {
+        participant.videoTrackPublications.forEach((pub) => {
+          if (!pub.isSubscribed || !pub.isEnabled) return;
+          pub.setEnabled(false);
+          pub.setEnabled(true);
+        });
+      });
+      room.localParticipant.videoTrackPublications.forEach((pub) => {
+        const track = pub.track?.mediaStreamTrack;
+        // Only unstick a capture that is supposed to be live. A camera the
+        // user switched off stays off.
+        if (!track || track.readyState !== "live" || !track.enabled) return;
+        track.enabled = false;
+        track.enabled = true;
+      });
+    }
+    emit();
+  };
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", onVisibility);
   }

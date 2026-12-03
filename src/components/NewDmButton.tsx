@@ -77,55 +77,8 @@ export function NewDmButton({
   useEffect(() => {
     if (!open) return;
     const supabase = createClient();
-    void supabase.auth.getUser().then(async ({ data: { user } }) => {
-      if (!user) return;
-      // Who you may DM mirrors get_or_create_dm: staff↔staff; agent↔admin/
-      // manager; under agent↔their assigned agent (not dialers) (0040).
-      const { data: me } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .maybeSingle<{ role: StaffRow["role"] }>();
-      if (me?.role === "under_agent") {
-        const { data: assigns } = await supabase
-          .from("assignments")
-          .select("agent_id")
-          .eq("assistant_id", user.id)
-          .is("removed_at", null);
-        const agentIds = (assigns ?? []).map((a: { agent_id: string }) => a.agent_id);
-        if (agentIds.length === 0) {
-          setStaff([]);
-          return;
-        }
-        const { data: agents } = await supabase
-          .from("agents")
-          .select("user_id")
-          .in("id", agentIds);
-        const userIds = (agents ?? []).map((a: { user_id: string }) => a.user_id);
-        if (userIds.length === 0) {
-          setStaff([]);
-          return;
-        }
-        const { data } = await supabase
-          .from("profiles")
-          .select("id, full_name, public_name, role")
-          .eq("is_active", true)
-          .in("id", userIds)
-          .order("full_name");
-        setStaff((data ?? []) as StaffRow[]);
-        return;
-      }
-      const allowed: StaffRow["role"][] =
-        me?.role === "agent" || me?.role === "leader"
-          ? ["admin", "manager", "owner"]
-          : ["admin", "manager", "assistant", "owner"];
-      const { data } = await supabase
-        .from("profiles")
-        .select("id, full_name, public_name, role")
-        .eq("is_active", true)
-        .in("role", allowed)
-        .neq("id", user.id)
-        .order("full_name");
+    // Server returns only active accounts the caller may DM (0072).
+    void supabase.rpc("list_dm_candidates").then(({ data }) => {
       setStaff((data ?? []) as StaffRow[]);
     });
   }, [open]);
@@ -164,7 +117,7 @@ export function NewDmButton({
       </button>
       <Modal title="New message" open={open} onClose={closeModal}>
         {error && (
-          <p className="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p className="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">
             {error}
           </p>
         )}

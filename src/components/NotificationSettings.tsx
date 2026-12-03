@@ -122,7 +122,7 @@ function DesktopNotificationsRow() {
   let control: React.ReactNode;
   if (perm === "granted") {
     control = (
-      <span className="inline-flex shrink-0 items-center rounded-full bg-brand-50 px-2.5 py-1 text-[12px] font-semibold text-brand-700">
+      <span className="inline-flex shrink-0 items-center rounded-full bg-brand-50 px-2.5 py-1 text-[12px] font-semibold text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">
         On
       </span>
     );
@@ -169,7 +169,7 @@ function DesktopNotificationsRow() {
 
   return (
     <li className="flex items-center gap-3 py-3">
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">
         <MonitorSmartphone className="size-[18px]" />
       </span>
       <div className="min-w-0 flex-1">
@@ -196,7 +196,7 @@ export function NotificationSettings() {
         <DesktopNotificationsRow />
         {ROWS.map((row) => (
           <li key={row.key} className="flex items-center gap-3 py-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">
               {row.icon}
             </span>
             <div className="min-w-0 flex-1">
@@ -211,7 +211,7 @@ export function NotificationSettings() {
           </li>
         ))}
         <li className="flex items-center gap-3 py-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">
             <SunMoon className="size-[18px]" />
           </span>
           <div className="min-w-0 flex-1">

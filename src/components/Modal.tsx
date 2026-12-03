@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Drawer,
@@ -21,6 +21,9 @@ function useIsMobile() {
   return mobile;
 }
 
+const FOCUSABLE =
+  'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
 /** App dialog: swipeable bottom drawer on phones, centered panel on
  *  desktop. Same `title/open/onClose/children` contract everywhere. */
 export function Modal({
@@ -39,6 +42,10 @@ export function Modal({
 }) {
   const titleId = useId();
   const mobile = useIsMobile();
+  // Keep a stable callback so typing inside the dialog (parent re-renders
+  // with a fresh onClose) does not re-run the focus effect and steal caret.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   // Portal target. Until mounted this is null and the desktop branch
   // renders nothing (the mobile Drawer portals itself), which is correct
   // for SSR and the first paint.
@@ -48,11 +55,42 @@ export function Modal({
   useEffect(() => {
     if (!open || mobile) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const root = document.getElementById(titleId)?.closest('[role="dialog"]');
+      if (!(root instanceof HTMLElement)) return;
+      const focusable = root.querySelectorAll<HTMLElement>(FOCUSABLE);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, mobile, onClose]);
+  }, [open, mobile, titleId]);
+
+  // Focus once when the dialog opens — never again on parent re-renders.
+  useEffect(() => {
+    if (!open || mobile) return;
+    const raf = requestAnimationFrame(() => {
+      const root = document.getElementById(titleId)?.closest('[role="dialog"]');
+      if (!(root instanceof HTMLElement)) return;
+      const preferred = root.querySelector<HTMLElement>(
+        "[autofocus], textarea, input:not([type=hidden])",
+      );
+      (preferred ?? root.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [open, mobile, titleId]);
 
   if (mobile) {
     // Auto-height drawers + flex-1/min-h-0 collapse the body to 0 on iOS/
@@ -74,8 +112,8 @@ export function Modal({
           <div
             className={`overflow-y-auto overscroll-contain px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] ${
               wide
-                ? "max-h-[min(85dvh,calc(100dvh-5rem))]"
-                : "max-h-[min(70dvh,calc(100dvh-8rem))]"
+                ? "max-h-[min(85dvh,calc(var(--vvh,100dvh)-5rem))]"
+                : "max-h-[min(70dvh,calc(var(--vvh,100dvh)-8rem))]"
             }`}
           >
             {children}

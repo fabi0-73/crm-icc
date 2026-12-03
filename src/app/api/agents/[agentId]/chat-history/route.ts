@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { hasAdminPowers } from "@/lib/roles";
+import type { Role } from "@/lib/types";
 
 /**
- * Admin-only: soft-delete every message in this agent's workspace.
- * Non-admins get 403. Other agents and other tables are not touched.
+ * Admin or owner: soft-delete every message in this agent's workspace.
+ * Anyone else gets 403. Other agents and other tables are not touched.
  */
 export const dynamic = "force-dynamic";
 
@@ -32,7 +34,7 @@ export async function DELETE(
   if (!profile?.is_active) {
     return NextResponse.json({ error: "Sign in first" }, { status: 401 });
   }
-  if (profile.role !== "admin") {
+  if (!hasAdminPowers(profile.role as Role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

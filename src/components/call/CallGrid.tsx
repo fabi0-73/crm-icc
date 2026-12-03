@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { LayoutGrid, MonitorUp } from "lucide-react";
 import { shareDecodeBudget } from "@/lib/call/screen-share";
 import { Avatar } from "@/components/Avatar";
@@ -407,6 +407,31 @@ function MuteBadge() {
   );
 }
 
+/**
+ * A backgrounded tab freezes the last painted frame even after the track
+ * resumes. Detach and reattach when the page is shown again. Skipped while
+ * this tab is recording — nulling srcObject would punch a black frame into
+ * the capture.
+ */
+function useRepaintVideoOnShow(videoRef: RefObject<HTMLVideoElement | null>) {
+  const { recording } = useCall();
+  const recordingRef = useRef(recording);
+  recordingRef.current = recording;
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState !== "visible" || recordingRef.current) return;
+      const el = videoRef.current;
+      const src = el?.srcObject;
+      if (!el || !src) return;
+      el.srcObject = null;
+      el.srcObject = src;
+      void el.play().catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [videoRef]);
+}
+
 function activateTile(e: React.MouseEvent, onSelect?: () => void) {
   if (!onSelect) return;
   if ((e.target as HTMLElement).closest("button")) return;
@@ -438,6 +463,7 @@ function RemoteTile({
   const { canManageCall, muteParticipant } = useCall();
   const videoRef = useRef<HTMLVideoElement>(null);
   const tileRef = useRef<HTMLDivElement>(null);
+  useRepaintVideoOnShow(videoRef);
 
   const peerId = peer.id;
   useEffect(() => {
@@ -572,6 +598,7 @@ function SelfTile({
 }) {
   const { selfId } = useCall();
   const videoRef = useRef<HTMLVideoElement>(null);
+  useRepaintVideoOnShow(videoRef);
   // While sharing, `stream` is the screen itself: never shown here (see
   // SharingPanel), and the <video> is unmounted, so nothing decodes or paints.
   const showVideo = video && !camOff && !sharing;

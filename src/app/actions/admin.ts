@@ -212,6 +212,20 @@ export async function deactivateUser(
     return { error: `Could not deactivate: ${banError.message}` };
   }
 
+  // Free under_agent / leader assignment slots and demote room-admin so
+  // groups are not stuck with an inactive sole admin.
+  await service
+    .from("assignments")
+    .update({ removed_at: new Date().toISOString() })
+    .eq("assistant_id", userId)
+    .is("removed_at", null);
+
+  await service
+    .from("room_members")
+    .update({ role: "member" })
+    .eq("user_id", userId)
+    .eq("role", "admin");
+
   await service.from("audit_logs").insert({
     actor_id: actor.id,
     action: "user.deactivated",
