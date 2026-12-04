@@ -1899,6 +1899,9 @@ export function ChatRoom({
                               onDelete={() => void removeMessage(msg)}
                               onTogglePin={() => void togglePin(msg)}
                               onSeenBy={() => setSeenFor(msg)}
+                              reactions={msg.reactions}
+                              reactionNames={memberMap}
+                              currentUserId={currentUserId}
                             />
                           )}
                         </div>
@@ -2005,6 +2008,9 @@ export function ChatRoom({
                               onDelete={() => void removeMessage(msg)}
                               onTogglePin={() => void togglePin(msg)}
                               onSeenBy={() => setSeenFor(msg)}
+                              reactions={msg.reactions}
+                              reactionNames={memberMap}
+                              currentUserId={currentUserId}
                             />
                           )}
                         </div>
