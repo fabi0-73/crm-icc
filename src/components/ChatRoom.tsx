@@ -1,6 +1,13 @@
 ﻿"use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { RealtimeChannel } from "@supabase/supabase-js";
@@ -1665,7 +1672,7 @@ export function ChatRoom({
         )}
         <button
           type="button"
-          onClick={() => setShowMembers(true)}
+          onClick={() => startTransition(() => setShowMembers(true))}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-mist active:bg-mist"
           aria-label="Conversation details"
         >

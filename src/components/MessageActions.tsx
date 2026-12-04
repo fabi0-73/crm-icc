@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   CornerUpLeft,
@@ -12,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ReactionEmojiPicker } from "@/components/ReactionEmojiPicker";
+import { QUICK_REACTIONS } from "@/lib/emoji-catalog";
 
 /**
  * The hover/tap "⋯" affordance on a message bubble. On desktop it fades
@@ -55,6 +62,8 @@ export function MessageActions({
 }) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  /** Full emoji grid mounts one frame later so Reply/Edit appear instantly. */
+  const [showFullPicker, setShowFullPicker] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -62,6 +71,7 @@ export function MessageActions({
   useLayoutEffect(() => {
     if (!open) {
       setPos(null);
+      setShowFullPicker(false);
       return;
     }
     const place = () => {
@@ -70,7 +80,7 @@ export function MessageActions({
       if (!btn) return;
       const br = btn.getBoundingClientRect();
       const mw = canReact ? 17.5 * 16 : 10 * 16;
-      const mh = menu?.offsetHeight || (canReact ? 360 : 200);
+      const mh = menu?.offsetHeight || (canReact ? 220 : 200);
       const gap = 4;
       let top = br.top - mh - gap;
       if (top < 8) top = Math.min(br.bottom + gap, window.innerHeight - mh - 8);
@@ -80,7 +90,10 @@ export function MessageActions({
     };
     place();
     // Re-measure after the menu paints so height is accurate.
-    const raf = requestAnimationFrame(place);
+    const raf = requestAnimationFrame(() => {
+      place();
+      if (canReact) setShowFullPicker(true);
+    });
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
@@ -88,7 +101,7 @@ export function MessageActions({
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open, align, canReact, confirming]);
+  }, [open, align, canReact, confirming, showFullPicker]);
 
   useEffect(() => {
     if (!open) return;
@@ -126,11 +139,12 @@ export function MessageActions({
           <div
             ref={menuRef}
             role="menu"
-            style={
-              pos
-                ? { top: pos.top, left: pos.left }
-                : { top: -9999, left: -9999 }
-            }
+            style={{
+              top: pos?.top ?? 0,
+              left: pos?.left ?? 0,
+              visibility: pos ? "visible" : "hidden",
+              pointerEvents: pos ? "auto" : "none",
+            }}
             className={`fixed z-[80] overflow-hidden rounded-xl border border-line/80 bg-paper py-1 shadow-lg ${
               canReact ? "w-[17.5rem]" : "w-40"
             }`}
@@ -144,12 +158,33 @@ export function MessageActions({
                 }
                 aria-label="React"
               >
-                <ReactionEmojiPicker
-                  onPick={(emoji) => {
-                    close();
-                    onReact(emoji);
-                  }}
-                />
+                {showFullPicker ? (
+                  <ReactionEmojiPicker
+                    onPick={(emoji) => {
+                      close();
+                      onReact(emoji);
+                    }}
+                  />
+                ) : (
+                  <div className="grid grid-cols-9 gap-0.5 px-2 py-1.5">
+                    {QUICK_REACTIONS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        role="menuitem"
+                        aria-label={`React ${emoji}`}
+                        title={emoji}
+                        onClick={() => {
+                          close();
+                          onReact(emoji);
+                        }}
+                        className="flex h-8 items-center justify-center rounded-lg text-[18px] hover:bg-mist active:scale-90"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
             {canReply && (
@@ -251,7 +286,12 @@ export function MessageActions({
     <div ref={rootRef} className="relative shrink-0">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() =>
+          startTransition(() => {
+            setOpen((v) => !v);
+            setConfirming(false);
+          })
+        }
         aria-label="Message actions"
         aria-haspopup="menu"
         aria-expanded={open}

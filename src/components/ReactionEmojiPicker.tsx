@@ -1,16 +1,27 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import {
   EMOJI_CATALOG,
   EMOJI_CATEGORIES,
   QUICK_REACTIONS,
+  type EmojiItem,
 } from "@/lib/emoji-catalog";
 
+/** Built once — grouping thousands of emoji on every menu open was the lag. */
+const CATEGORY_GROUPS: { cat: string; items: EmojiItem[] }[] = (() => {
+  const groups: { cat: string; items: EmojiItem[] }[] = [];
+  for (let i = 0; i < EMOJI_CATEGORIES.length; i++) {
+    const items = EMOJI_CATALOG.filter((e) => e.c === i);
+    if (items.length) groups.push({ cat: EMOJI_CATEGORIES[i], items });
+  }
+  return groups;
+})();
+
 /**
- * Full emoji reaction picker with search. Quick row on top; the rest of
- * Unicode emoji below, filterable by name.
+ * Full emoji reaction picker with search. Quick row paints first; the full
+ * catalog mounts on the next frame so the ⋯ menu opens immediately.
  */
 export function ReactionEmojiPicker({
   onPick,
@@ -18,25 +29,21 @@ export function ReactionEmojiPicker({
   onPick: (emoji: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [catalogReady, setCatalogReady] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
 
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setCatalogReady(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+
   const filtered = useMemo(() => {
-    if (!q) return EMOJI_CATALOG;
+    if (!q || !catalogReady) return null;
     return EMOJI_CATALOG.filter(
       (item) => item.n.includes(q) || item.e.includes(q),
     );
-  }, [q]);
-
-  const byCategory = useMemo(() => {
-    if (q) return null;
-    const groups: { cat: string; items: typeof EMOJI_CATALOG }[] = [];
-    for (let i = 0; i < EMOJI_CATEGORIES.length; i++) {
-      const items = EMOJI_CATALOG.filter((e) => e.c === i);
-      if (items.length) groups.push({ cat: EMOJI_CATEGORIES[i], items });
-    }
-    return groups;
-  }, [q]);
+  }, [q, catalogReady]);
 
   return (
     <div className="flex w-[17.5rem] flex-col">
@@ -78,28 +85,34 @@ export function ReactionEmojiPicker({
       </div>
 
       <div className="max-h-56 overflow-y-auto overscroll-contain px-1.5 py-1.5">
-        {filtered.length === 0 ? (
+        {!catalogReady ? (
           <p className="px-2 py-6 text-center text-[12px] text-muted">
-            No emoji match “{query.trim()}”.
+            Loading emoji…
           </p>
-        ) : q ? (
-          <div className="grid grid-cols-8 gap-0.5">
-            {filtered.map((item) => (
-              <button
-                key={`${item.e}-${item.n}`}
-                type="button"
-                role="menuitem"
-                title={item.n}
-                aria-label={`React ${item.n}`}
-                onClick={() => onPick(item.e)}
-                className="flex h-8 items-center justify-center rounded-lg text-[18px] transition-transform hover:bg-mist active:scale-90"
-              >
-                {item.e}
-              </button>
-            ))}
-          </div>
+        ) : filtered ? (
+          filtered.length === 0 ? (
+            <p className="px-2 py-6 text-center text-[12px] text-muted">
+              No emoji match “{query.trim()}”.
+            </p>
+          ) : (
+            <div className="grid grid-cols-8 gap-0.5">
+              {filtered.map((item) => (
+                <button
+                  key={`${item.e}-${item.n}`}
+                  type="button"
+                  role="menuitem"
+                  title={item.n}
+                  aria-label={`React ${item.n}`}
+                  onClick={() => onPick(item.e)}
+                  className="flex h-8 items-center justify-center rounded-lg text-[18px] transition-transform hover:bg-mist active:scale-90"
+                >
+                  {item.e}
+                </button>
+              ))}
+            </div>
+          )
         ) : (
-          byCategory?.map((group) => (
+          CATEGORY_GROUPS.map((group) => (
             <div key={group.cat} className="mb-2">
               <p className="sticky top-0 z-[1] bg-paper px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
                 {group.cat}
