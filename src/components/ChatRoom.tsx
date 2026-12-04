@@ -1681,7 +1681,12 @@ export function ChatRoom({
       </div>
 
       {showClock && (
-        <AgentGroupClockBar roomId={roomId} onChange={setClockedIn} />
+        <AgentGroupClockBar
+          roomId={roomId}
+          userId={currentUserId}
+          userRole={currentUserRole === "manager" ? "manager" : "assistant"}
+          onChange={setClockedIn}
+        />
       )}
 
       {/* ── Pinned messages ────────────────────────────────────── */}

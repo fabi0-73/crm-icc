@@ -217,14 +217,6 @@ export function AppointmentForm({
     setListBusy(false);
   };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   // First submit (the browser has checked the required fields): show the
   // preview. Confirm on the preview is what actually posts.
   const submit = (e: React.FormEvent) => {
@@ -294,12 +286,7 @@ export function AppointmentForm({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/60 sm:items-center sm:p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/60 sm:items-center sm:p-4">
       <form
         onSubmit={submit}
         className="max-h-[var(--vvh,92dvh)] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-paper p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl"

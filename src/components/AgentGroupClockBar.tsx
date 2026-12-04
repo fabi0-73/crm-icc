@@ -1,10 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { ensureRealtimeAuth } from "@/lib/supabase/realtime";
 import { Modal } from "@/components/Modal";
+
+type OwnClock = { clockedIn: boolean; updatedMs: number };
+
+/** Apply a remote row only when it is this user's and not older than
+ *  the status already on screen. Equal timestamps still apply so a
+ *  same-millisecond write is not dropped. A missing timestamp is kept
+ *  only before any dated status has been seen. */
+function shouldApplyRemoteClock(eventMs: number | null, acceptedMs: number): boolean {
+  if (eventMs == null) return acceptedMs === 0;
+  return eventMs >= acceptedMs;
+}
+
+function eventTime(value: string | undefined): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
 
 /**
  * Clock in / out for an agent group. Assistants and managers only.
@@ -13,9 +30,13 @@ import { Modal } from "@/components/Modal";
  */
 export function AgentGroupClockBar({
   roomId,
+  userId,
+  userRole,
   onChange,
 }: {
   roomId: string;
+  userId: string;
+  userRole: "assistant" | "manager";
   /** null while the first load is in flight (avoids composer flash). */
   onChange: (clockedIn: boolean | null) => void;
 }) {
@@ -26,6 +47,14 @@ export function AgentGroupClockBar({
   const [error, setError] = useState<string | null>(null);
   /** Pending clock action waiting for confirmation. */
   const [confirmFor, setConfirmFor] = useState<boolean | null>(null);
+  /** True while a clock request is reading back the saved row. */
+  const busyRef = useRef(false);
+  /** Newest staff_clock.updated_at applied for this user in this room. */
+  const lastAcceptedMs = useRef(0);
+  /** Own-row change that arrived during a request; applied if it is newer. */
+  const pendingRemote = useRef<OwnClock | null>(null);
+  /** Bumped when the room changes so a late request cannot write the next room. */
+  const epochRef = useRef(0);
 
   const apply = useCallback(
     (next: boolean | null) => {
@@ -35,88 +64,165 @@ export function AgentGroupClockBar({
     [onChange],
   );
 
+  const readOwnClock = useCallback(async (): Promise<OwnClock | null> => {
+    const { data, error: readError } = await supabase
+      .from("staff_clock")
+      .select("clocked_in, updated_at")
+      .eq("user_id", userId)
+      .eq("room_id", roomId)
+      .maybeSingle();
+    if (readError) return null;
+    // No row means assistants are in by default, while managers start out
+    // of each group until they explicitly clock into that group.
+    if (!data) return { clockedIn: userRole !== "manager", updatedMs: 0 };
+    const ms = Date.parse(data.updated_at);
+    return {
+      clockedIn: data.clocked_in === true,
+      updatedMs: Number.isFinite(ms) ? ms : 0,
+    };
+  }, [roomId, supabase, userId, userRole]);
+
+  const acceptOwnClock = useCallback(
+    (synced: OwnClock) => {
+      if (synced.updatedMs >= lastAcceptedMs.current) {
+        lastAcceptedMs.current = synced.updatedMs;
+      }
+      apply(synced.clockedIn);
+    },
+    [apply],
+  );
+
   useEffect(() => {
     let cancelled = false;
     let channel: RealtimeChannel | null = null;
+    const epoch = ++epochRef.current;
+    lastAcceptedMs.current = 0;
+    pendingRemote.current = null;
+    busyRef.current = false;
+    setBusy(false);
     setReady(false);
     setError(null);
     setConfirmFor(null);
     apply(null);
 
     void (async () => {
-      const { data, error: rpcError } = await supabase.rpc("get_my_staff_clock", {
-        p_room: roomId,
-      });
-      if (cancelled) return;
-      if (rpcError) {
-        setError(rpcError.message || "Could not load clock status.");
-        setReady(true);
-        return;
-      }
-      if (typeof data === "boolean") {
-        apply(data);
-        setError(null);
-      }
-      setReady(true);
-
       await ensureRealtimeAuth(supabase);
       if (cancelled) return;
-      // Own row only (RLS); keeps other tabs/devices in sync.
+      // This user's row only. Managers can read every clock row, so a
+      // room-wide listener would paint someone else's status on these buttons.
       channel = supabase
-        .channel(`staff-clock-self-${roomId}`)
+        .channel(`staff-clock-self-${roomId}-${userId}`)
         .on(
           "postgres_changes",
           {
             event: "*",
             schema: "public",
             table: "staff_clock",
-            filter: `room_id=eq.${roomId}`,
+            filter: `user_id=eq.${userId}`,
           },
           (payload) => {
+            if (epochRef.current !== epoch) return;
             const row = payload.new as {
               clocked_in?: boolean;
               room_id?: string;
+              user_id?: string;
+              updated_at?: string;
             } | null;
-            if (!row || row.room_id !== roomId) return;
-            if (typeof row.clocked_in === "boolean") apply(row.clocked_in);
+            if (!row || row.user_id !== userId || row.room_id !== roomId) return;
+            if (typeof row.clocked_in !== "boolean") return;
+            const ms = eventTime(row.updated_at);
+            if (!shouldApplyRemoteClock(ms, lastAcceptedMs.current)) return;
+            if (busyRef.current) {
+              if (ms == null) return;
+              const pending = pendingRemote.current;
+              if (!pending || ms >= pending.updatedMs) {
+                pendingRemote.current = { clockedIn: row.clocked_in, updatedMs: ms };
+              }
+              return;
+            }
+            if (ms != null) lastAcceptedMs.current = ms;
+            apply(row.clocked_in);
           },
         )
         .subscribe();
+
+      const synced = await readOwnClock();
+      if (cancelled || epochRef.current !== epoch) return;
+      if (synced) {
+        const stamp = synced.updatedMs > 0 ? synced.updatedMs : null;
+        if (shouldApplyRemoteClock(stamp, lastAcceptedMs.current)) {
+          acceptOwnClock(synced);
+        }
+        setError(null);
+      } else {
+        const { data, error: rpcError } = await supabase.rpc("get_my_staff_clock", {
+          p_room: roomId,
+        });
+        if (cancelled || epochRef.current !== epoch) return;
+        if (rpcError) {
+          setError(rpcError.message || "Could not load clock status.");
+        } else if (typeof data === "boolean" && lastAcceptedMs.current === 0) {
+          apply(data);
+          setError(null);
+        }
+      }
+      setReady(true);
     })();
 
     return () => {
       cancelled = true;
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [apply, roomId, supabase]);
+  }, [acceptOwnClock, apply, readOwnClock, roomId, supabase, userId]);
 
   function requestClock(next: boolean) {
-    if (busy || !ready || clockedIn === null) return;
-    // Already out: ignore. Already in: also ignore (no duplicate Clocking in!).
-    if (next === clockedIn) return;
+    if (busyRef.current || !ready || clockedIn === null) return;
+    // Always confirm. Skipping when the highlight already matches left
+    // Clocking in! and Clocked out! dead after a stale status.
     setConfirmFor(next);
   }
 
   async function setClock(next: boolean) {
-    if (busy || !ready || clockedIn === null) return;
-    if (next === clockedIn) return;
+    if (busyRef.current || !ready || clockedIn === null) return;
+    const epoch = epochRef.current;
     const previous = clockedIn;
+    busyRef.current = true;
     setConfirmFor(null);
     setBusy(true);
     setError(null);
     apply(next);
-    const { data, error: rpcError } = await supabase.rpc("set_staff_clock", {
-      p_room: roomId,
-      p_clocked_in: next,
-    });
-    setBusy(false);
-    if (rpcError) {
-      apply(previous);
-      setError(rpcError.message || "Could not update clock.");
-      return;
-    }
-    if (typeof data === "boolean") {
-      apply(data);
+    try {
+      const { data, error: rpcError } = await supabase.rpc("set_staff_clock", {
+        p_room: roomId,
+        p_clocked_in: next,
+      });
+      if (epochRef.current !== epoch) return;
+      if (rpcError) setError(rpcError.message || "Could not update clock.");
+      // Re-read after the write so a lost response or an older realtime
+      // event cannot put the buttons back on the previous status.
+      const synced = await readOwnClock();
+      if (epochRef.current !== epoch) return;
+      if (synced) {
+        acceptOwnClock(synced);
+      } else if (rpcError) {
+        apply(previous);
+      } else if (typeof data === "boolean") {
+        apply(data);
+      }
+      // A newer own-row event may have arrived while this request was
+      // in flight (the other tab, or this write's own realtime). It
+      // wins over the rollback and over a read that lost the race.
+      const pending = pendingRemote.current;
+      pendingRemote.current = null;
+      if (pending && pending.updatedMs > lastAcceptedMs.current) {
+        lastAcceptedMs.current = pending.updatedMs;
+        apply(pending.clockedIn);
+      }
+    } finally {
+      if (epochRef.current === epoch) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
 
