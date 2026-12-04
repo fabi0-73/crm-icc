@@ -30,6 +30,25 @@ function redirectPublic(request: NextRequest, path: string) {
   return NextResponse.redirect(sitePath(path, request.headers));
 }
 
+function shouldNoStoreDocument(request: NextRequest): boolean {
+  const { pathname } = request.nextUrl;
+  if (pathname.startsWith("/api/")) return false;
+  const dest = request.headers.get("sec-fetch-dest") ?? "";
+  if (dest === "document") return true;
+  const accept = request.headers.get("accept") ?? "";
+  return accept.includes("text/html");
+}
+
+function withNoStore(response: NextResponse): NextResponse {
+  response.headers.set(
+    "Cache-Control",
+    "no-store, no-cache, must-revalidate, max-age=0",
+  );
+  response.headers.set("Pragma", "no-cache");
+  response.headers.set("Expires", "0");
+  return response;
+}
+
 // A fresh NextResponse.redirect drops Set-Cookie written by setAll.
 // Copy name, value, and options (Path, HttpOnly, Secure, SameSite, Max-Age)
 // so a refreshed session survives the redirect.
@@ -51,10 +70,15 @@ function redirectWithCookies(
  */
 export async function updateSession(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const noStoreDocument = shouldNoStoreDocument(request);
 
   if (!supabaseConfigured()) {
-    if (pathname === "/login") return NextResponse.next({ request });
-    return redirectPublic(request, "/login?error=config");
+    if (pathname === "/login") {
+      const next = NextResponse.next({ request });
+      return noStoreDocument ? withNoStore(next) : next;
+    }
+    const redirect = redirectPublic(request, "/login?error=config");
+    return noStoreDocument ? withNoStore(redirect) : redirect;
   }
 
   let response = NextResponse.next({ request });
@@ -92,7 +116,8 @@ export async function updateSession(request: NextRequest) {
 
   if (!user && !isPublic(pathname)) {
     const next = encodeURIComponent(pathname);
-    return redirectWithCookies(request, `/login?next=${next}`, response);
+    const redirect = redirectWithCookies(request, `/login?next=${next}`, response);
+    return noStoreDocument ? withNoStore(redirect) : redirect;
   }
 
   // Logged-in users landing on "/" , /login, or /signup go to rooms.
@@ -102,8 +127,9 @@ export async function updateSession(request: NextRequest) {
     user &&
     (pathname === "/login" || pathname === "/signup" || pathname === "/")
   ) {
-    return redirectWithCookies(request, "/rooms", response);
+    const redirect = redirectWithCookies(request, "/rooms", response);
+    return noStoreDocument ? withNoStore(redirect) : redirect;
   }
 
-  return response;
+  return noStoreDocument ? withNoStore(response) : response;
 }
