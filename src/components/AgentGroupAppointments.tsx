@@ -3,7 +3,10 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { AppointmentStatusSelect } from "@/components/AppointmentStatusSelect";
+import {
+  AppointmentStatusSelect,
+  APPOINTMENT_STATUSES,
+} from "@/components/AppointmentStatusSelect";
 import { Input } from "@/components/ui/Field";
 
 export type AppointmentRow = {
@@ -29,7 +32,10 @@ export type AppointmentComment = {
   created_at: string;
 };
 
-type Period = "today" | "week" | "month" | "all";
+type Period = "today" | "week" | "month" | "all" | "custom";
+
+/** Empty = all; "__none__" = unset status. */
+type StatusFilter = "" | "__none__" | (typeof APPOINTMENT_STATUSES)[number];
 
 type SortCol =
   | "booked"
@@ -49,9 +55,20 @@ const PERIOD_LABELS: Record<Period, string> = {
   week: "Week",
   month: "Month",
   all: "All time",
+  custom: "Custom",
 };
 
 const DATE_COLS = new Set<SortCol>(["booked", "date", "hour"]);
+
+/** Current US Eastern calendar day (YYYY-MM-DD), matching appointment shift_day. */
+function easternToday(d = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
 
 function day(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
@@ -220,7 +237,9 @@ export function AgentGroupAppointments({
   canExport?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
-  const [period, setPeriod] = useState<Period>("all");
+  const [period, setPeriod] = useState<Period>("today");
+  const [from, setFrom] = useState(easternToday);
+  const [to, setTo] = useState(easternToday);
   const [rows, setRows] = useState<AppointmentRow[]>([]);
   const [comments, setComments] = useState<AppointmentComment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -233,21 +252,33 @@ export function AgentGroupAppointments({
   const [search, setSearch] = useState("");
   /** Empty string = all assistants (dialers who booked appointments). */
   const [assistantFilter, setAssistantFilter] = useState("");
+  /** Empty = all statuses; "__none__" = unset. */
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("");
 
   // While searching, always load the full agent-group list (period "all")
   // so matches are not limited to the period chip currently selected.
   const searchActive = search.trim().length > 0;
   const listPeriod: Period = searchActive ? "all" : period;
+  const useCustomRange = !searchActive && period === "custom";
+  const rangeOk = Boolean(from) && Boolean(to) && from <= to;
 
   const load = useCallback(async () => {
+    if (useCustomRange && !rangeOk) return;
     setLoading(true);
     setError(null);
-    const [{ data, error: listError }, { data: notes, error: notesError }] =
-      await Promise.all([
-        supabase.rpc("agent_group_appointments", {
+    const listReq = useCustomRange
+      ? supabase.rpc("agent_group_appointments_range", {
+          p_room: roomId,
+          p_from: from,
+          p_to: to,
+        })
+      : supabase.rpc("agent_group_appointments", {
           p_room: roomId,
           p_period: listPeriod,
-        }),
+        });
+    const [{ data, error: listError }, { data: notes, error: notesError }] =
+      await Promise.all([
+        listReq,
         supabase.rpc("list_appointment_comments", { p_room: roomId }),
       ]);
     if (listError) setError(listError.message || "Could not load appointments.");
@@ -272,7 +303,15 @@ export function AgentGroupAppointments({
     );
     setComments((notes ?? []) as AppointmentComment[]);
     setLoading(false);
-  }, [supabase, roomId, listPeriod]);
+  }, [
+    supabase,
+    roomId,
+    listPeriod,
+    useCustomRange,
+    rangeOk,
+    from,
+    to,
+  ]);
 
   useEffect(() => {
     void load();
@@ -302,6 +341,11 @@ export function AgentGroupAppointments({
     if (assistantFilter) {
       list = list.filter((r) => r.dialer.trim() === assistantFilter);
     }
+    if (statusFilter === "__none__") {
+      list = list.filter((r) => !r.status?.trim());
+    } else if (statusFilter) {
+      list = list.filter((r) => r.status === statusFilter);
+    }
     list.sort((a, b) => {
       const av = sortValue(a, sortCol);
       const bv = sortValue(b, sortCol);
@@ -311,7 +355,15 @@ export function AgentGroupAppointments({
       return sortDir === "asc" ? cmp : -cmp;
     });
     return list;
-  }, [rows, sortCol, sortDir, search, searchActive, assistantFilter]);
+  }, [
+    rows,
+    sortCol,
+    sortDir,
+    search,
+    searchActive,
+    assistantFilter,
+    statusFilter,
+  ]);
 
   function clearSearch() {
     setSearch("");
@@ -324,9 +376,14 @@ export function AgentGroupAppointments({
 
   const exportQuery = [
     `room=${roomId}`,
-    `period=${listPeriod}`,
+    useCustomRange
+      ? `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+      : `period=${listPeriod}`,
     assistantFilter
       ? `dialer=${encodeURIComponent(assistantFilter)}`
+      : null,
+    statusFilter
+      ? `status=${encodeURIComponent(statusFilter)}`
       : null,
   ]
     .filter(Boolean)
@@ -363,24 +420,74 @@ export function AgentGroupAppointments({
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-        <div className="flex flex-1 flex-wrap gap-1">
-          {(Object.keys(PERIOD_LABELS) as Period[]).map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => setPeriod(p)}
-              aria-pressed={period === p}
-              disabled={searchActive}
-              className={`h-8 rounded-lg px-3 text-[12px] font-semibold ${
-                period === p && !searchActive
-                  ? "bg-brand-600 text-white"
-                  : "bg-mist text-muted hover:text-ink disabled:opacity-50"
-              }`}
-            >
-              {PERIOD_LABELS[p]}
-            </button>
-          ))}
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex flex-wrap gap-1">
+            {(Object.keys(PERIOD_LABELS) as Period[]).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setPeriod(p)}
+                aria-pressed={period === p}
+                disabled={searchActive}
+                className={`h-8 rounded-lg px-3 text-[12px] font-semibold ${
+                  period === p && !searchActive
+                    ? "bg-brand-600 text-white"
+                    : "bg-mist text-muted hover:text-ink disabled:opacity-50"
+                }`}
+              >
+                {PERIOD_LABELS[p]}
+              </button>
+            ))}
+          </div>
+          {useCustomRange && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                <span>From</span>
+                <Input
+                  type="date"
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value)}
+                  aria-label="Custom from date"
+                  className="h-8 w-auto py-1"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+                <span>To</span>
+                <Input
+                  type="date"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  aria-label="Custom to date"
+                  className="h-8 w-auto py-1"
+                />
+              </label>
+              {!rangeOk && (
+                <span className="text-[12px] text-red-700 dark:text-red-400">
+                  From must be on or before To
+                </span>
+              )}
+            </div>
+          )}
         </div>
+        <label className="inline-flex h-8 items-center gap-1.5">
+          <span className="sr-only">Status</span>
+          <select
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(e.target.value as StatusFilter)
+            }
+            aria-label="Filter by status"
+            className="h-8 max-w-[11rem] rounded-lg border border-line bg-paper px-2 text-[12px] font-semibold text-ink"
+          >
+            <option value="">All statuses</option>
+            <option value="__none__">No status</option>
+            {APPOINTMENT_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="inline-flex h-8 items-center gap-1.5">
           <span className="sr-only">Assistant</span>
           <select
@@ -409,7 +516,7 @@ export function AgentGroupAppointments({
             Search
           </button>
         ) : null}
-        {canExport && (
+        {canExport && (!useCustomRange || rangeOk) && (
           <a
             href={`/api/appointments/export?${exportQuery}`}
             download
@@ -418,7 +525,7 @@ export function AgentGroupAppointments({
             Excel
           </a>
         )}
-        {canExport && (
+        {canExport && (!useCustomRange || rangeOk) && (
           <a
             href={`/api/appointments/export?${exportQuery}&format=csv`}
             download
@@ -469,8 +576,16 @@ export function AgentGroupAppointments({
           ? "Loading…"
           : searchActive
             ? `${shown.length} ${shown.length === 1 ? "match" : "matches"}`
-            : assistantFilter
-              ? `${shown.length} ${shown.length === 1 ? "appointment" : "appointments"} for ${assistantFilter}`
+            : assistantFilter || statusFilter
+              ? `${shown.length} ${shown.length === 1 ? "appointment" : "appointments"}${
+                  assistantFilter ? ` for ${assistantFilter}` : ""
+                }${
+                  statusFilter === "__none__"
+                    ? " with no status"
+                    : statusFilter
+                      ? ` · ${statusFilter}`
+                      : ""
+                }`
               : `${shown.length} ${shown.length === 1 ? "appointment" : "appointments"}`}
       </p>
 
@@ -482,8 +597,8 @@ export function AgentGroupAppointments({
         <p className="px-4 py-10 text-center text-sm text-muted">
           {searchActive
             ? "No appointments match that search."
-            : assistantFilter
-              ? `No appointments for ${assistantFilter} in this period.`
+            : assistantFilter || statusFilter
+              ? "No appointments match these filters in this period."
               : "No appointments in this period."}
         </p>
       ) : (

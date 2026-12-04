@@ -124,7 +124,7 @@ function RoomRow({ room, active }: { room: MyRoom; active: boolean }) {
         {room.appointment_count != null && (
           <span
             className="flex items-center gap-0.5 text-[11px] tabular-nums opacity-70"
-            title={`${room.appointment_count} left this shift (noon–noon)`}
+            title={`${room.appointment_count} booked today (12:00 AM–12:00 AM US Eastern)`}
           >
             <CalendarDays className="size-3" aria-hidden />
             {room.appointment_count}

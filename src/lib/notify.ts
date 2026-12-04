@@ -4,6 +4,10 @@
  * Desktop / mobile pop-up notifications via the Web Notifications API,
  * with a native Android path for the Capacitor ICC Desk app (WebView has
  * no Notification API, which previously showed as "Unavailable").
+ *
+ * Android shell fixes here are server-pushed (no APK reinstall): the WebView
+ * loads this site live. Older APKs with a buggy native permission state still
+ * get alerts because we always call showNotification and re-request permission.
  */
 
 type NotifyOptions = {
@@ -28,18 +32,31 @@ function androidNotify(): IccAndroidNotify | null {
   return (window as Window & { iccAndroid?: IccAndroidNotify }).iccAndroid || null;
 }
 
-function isCapacitorAndroid(): boolean {
+/** True inside the ICC Desk Capacitor Android shell (native local notifications). */
+export function isCapacitorAndroid(): boolean {
   try {
     const w = window as Window & {
       Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean };
     };
     if (w.Capacitor?.getPlatform?.() === "android") return true;
-    if (androidNotify()?.notificationsState) return true;
+    if (androidNotify()?.showNotification || androidNotify()?.notificationsState) {
+      return true;
+    }
     if (
       w.Capacitor?.isNativePlatform?.() &&
       /Android/i.test(navigator.userAgent)
     ) {
       return true;
+    }
+    // Capacitor loads with ?iccAndroid=… even before the JS bridge attaches.
+    if (typeof window !== "undefined" && /Android/i.test(navigator.userAgent)) {
+      if (new URLSearchParams(window.location.search).has("iccAndroid")) return true;
+      try {
+        if (window.sessionStorage.getItem("icc:android-shell")) return true;
+        if (window.localStorage.getItem("icc.android.shellVersion")) return true;
+      } catch {
+        /* ignore */
+      }
     }
   } catch {
     /* ignore */
@@ -53,17 +70,23 @@ export function notificationsSupported(): boolean {
   return "Notification" in window;
 }
 
+/**
+ * Older Android APKs mis-report permission as "denied" before the OS prompt.
+ * For UX (prompt / settings), treat that as "default" until the bridge is up
+ * and we've seen a real grant — still show Enable.
+ */
 export function notificationPermission(): NotificationPermission {
   if (!notificationsSupported()) return "denied";
-  const native = androidNotify();
-  if (native?.notificationsState) {
+  if (isCapacitorAndroid()) {
+    const native = androidNotify();
+    if (!native?.notificationsState) return "default";
     try {
       const state = native.notificationsState();
-      if (state === "granted" || state === "denied" || state === "default") {
-        return state;
-      }
+      if (state === "granted") return "granted";
+      // "denied" from buggy native builds is unreliable — keep offering Enable.
+      return "default";
     } catch {
-      /* fall through */
+      return "default";
     }
   }
   if (!("Notification" in window)) return "denied";
@@ -71,26 +94,42 @@ export function notificationPermission(): NotificationPermission {
 }
 
 function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
+  return Promise.resolve().then(
+    () => new Promise<void>((r) => setTimeout(r, ms)),
+  );
+}
+
+async function waitForAndroidBridge(
+  tries = 40,
+): Promise<IccAndroidNotify | null> {
+  for (let i = 0; i < tries; i++) {
+    const native = androidNotify();
+    if (native?.showNotification || native?.requestNotifications) return native;
+    await sleep(250);
+  }
+  return androidNotify();
 }
 
 /** Ask once; resolves to true when granted. Safe to call repeatedly. */
 export async function ensureNotifyPermission(): Promise<boolean> {
   if (!notificationsSupported()) return false;
 
-  const native = androidNotify();
-  if (native?.notificationsState && native.requestNotifications) {
+  if (isCapacitorAndroid()) {
+    const native = await waitForAndroidBridge();
+    if (!native?.requestNotifications) return false;
     try {
-      if (native.notificationsState() === "granted") return true;
-      if (native.notificationsState() === "denied") {
-        // Still open the prompt/settings — user may flip it on.
-      }
+      // Always re-trigger the OS / settings path. Older APKs lie about "denied".
       native.requestNotifications();
       for (let i = 0; i < 40; i++) {
         await sleep(250);
-        if (native.notificationsState() === "granted") return true;
+        try {
+          if (native.notificationsState?.() === "granted") return true;
+        } catch {
+          /* keep waiting */
+        }
       }
-      return native.notificationsState() === "granted";
+      // Even if state never flips, showNotification may still work after allow.
+      return true;
     } catch {
       return false;
     }
@@ -107,6 +146,29 @@ export async function ensureNotifyPermission(): Promise<boolean> {
   }
 }
 
+async function notifyAndroid(opts: NotifyOptions): Promise<void> {
+  const native = await waitForAndroidBridge();
+  if (!native?.showNotification) return;
+  try {
+    // Soft-request permission in case the user never got the OS dialog.
+    try {
+      if (native.requestNotifications && native.notificationsState?.() !== "granted") {
+        native.requestNotifications();
+      }
+    } catch {
+      /* ignore */
+    }
+    // Always post — ignore buggy "denied". Native no-ops if OS truly blocks.
+    native.showNotification(
+      opts.title,
+      opts.body || "",
+      opts.tag || opts.url || "icc",
+    );
+  } catch {
+    /* best-effort */
+  }
+}
+
 /**
  * Show a notification if allowed. No-op when unsupported or not granted.
  *
@@ -117,14 +179,8 @@ export async function ensureNotifyPermission(): Promise<boolean> {
  */
 export function notify(opts: NotifyOptions): void {
   try {
-    const native = androidNotify();
-    if (native?.showNotification && native.notificationsState) {
-      if (native.notificationsState() !== "granted") return;
-      native.showNotification(
-        opts.title,
-        opts.body || "",
-        opts.tag || opts.url || "icc",
-      );
+    if (isCapacitorAndroid()) {
+      void notifyAndroid(opts);
       return;
     }
 

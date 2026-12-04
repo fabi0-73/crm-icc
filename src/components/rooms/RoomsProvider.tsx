@@ -38,7 +38,7 @@ import {
   loadMutes,
 } from "@/lib/mutes";
 import { publicDisplayName } from "@/lib/display-name";
-import { notify } from "@/lib/notify";
+import { isCapacitorAndroid, notify } from "@/lib/notify";
 import { setTabBadge } from "@/lib/tab-badge";
 import type { MyRoom } from "@/lib/types";
 
@@ -322,12 +322,16 @@ export function RoomsProvider({
                 msg.kind === "file"
                   ? "Sent an attachment"
                   : msg.body.slice(0, 140);
-              // OS toast while the PWA is open (other room / unfocused). On iOS,
+              // OS toast while the app is open (other room / unfocused). On iOS,
               // lock-screen alerts come from Web Push; in-use alerts must also
-              // go through the service worker (see notify()), because
-              // `new Notification()` is unreliable while the Home Screen app is
-              // open. When the PWA is hidden/closed, Web Push still delivers.
-              if (document.visibilityState === "visible") {
+              // go through the service worker (see notify()). Capacitor Android
+              // has no Web Push — native local notifications must fire even
+              // when the WebView is backgrounded (visibility hidden) as long as
+              // JS is still running. Fully killed apps still need FCM later.
+              if (
+                document.visibilityState === "visible" ||
+                isCapacitorAndroid()
+              ) {
                 void (async () => {
                   const isDm = room?.type === "dm";
                   let body = preview;
@@ -571,6 +575,15 @@ export function RoomsProvider({
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
+  }, [refetch]);
+
+  // Appointment badge is server-computed; refresh on an interval so a tab
+  // left open still tracks Eastern midnight day + status changes.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      void refetch();
+    }, 60_000);
+    return () => window.clearInterval(id);
   }, [refetch]);
 
   // #9 Browser-tab unread indicator: title prefix + favicon dot. Cleared

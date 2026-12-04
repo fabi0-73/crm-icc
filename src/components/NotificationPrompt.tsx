@@ -5,6 +5,7 @@ import { BellRing, Share } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import {
   ensureNotifyPermission,
+  isCapacitorAndroid,
   notificationPermission,
   notificationsSupported,
   registerServiceWorker,
@@ -117,8 +118,11 @@ export function NotificationPrompt() {
       return () => clearTimeout(t);
     }
 
-    // Already granted, or blocked (asking again can't help) — stay quiet.
-    if (notificationPermission() !== "default") return;
+    // Already granted — stay quiet. On Capacitor Android, buggy native
+    // builds report "denied" early; notificationPermission() maps that to
+    // "default" so we still offer Enable without an APK reinstall.
+    if (notificationPermission() === "granted") return;
+    if (!isCapacitorAndroid() && notificationPermission() !== "default") return;
 
     // On iPhone/iPad, only ask once the app is opened from the Home Screen.
     // Desktop/Android can still get the nudge in a normal browser tab.
@@ -141,6 +145,10 @@ export function NotificationPrompt() {
     try {
       const granted = await ensureNotifyPermission();
       if (granted) {
+        // Capacitor Android uses the native iccAndroid bridge — no Web Push.
+        if (isCapacitorAndroid()) {
+          return;
+        }
         await registerServiceWorker();
         // Force the new worker to activate so the iOS-safe push handler is live
         // before we subscribe (old workers that skipped showNotification would

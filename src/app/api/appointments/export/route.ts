@@ -5,7 +5,7 @@ import { toCsv } from "@/lib/csv";
 /**
  * The appointments of a group as an Excel file (or CSV, `format=csv`), for
  * a named period (the same Shift / Week / Month / All as the counts tab,
- * worked out on the server in Tirane time) or for chosen shift days (`from`
+ * worked out on the server in US Eastern midnight–midnight) or for chosen shift days (`from`
  * and `to`, YYYY-MM-DD). The Excel file has a second sheet with each
  * dialer's total over the same days.
  *
@@ -110,17 +110,25 @@ export async function GET(request: Request) {
         p_period: period,
       });
   if (error) return new Response("Could not load appointments", { status: 500 });
-  // Optional filters from the counts tab (admins and managers; for a
+  // Optional filters from the list UI (admins and managers; for a
   // dialer the rows are already only their own).
   const agent = url.searchParams.get("agent");
   const dialer = url.searchParams.get("dialer");
-  const rows = ((data ?? []) as Row[]).filter(
-    (r) =>
-      (!agent || r.agent_name === agent) &&
-      (!dialer || dialerLabels(r).includes(dialer)),
-  );
+  const status = url.searchParams.get("status");
+  const rows = ((data ?? []) as Row[]).filter((r) => {
+    if (agent && r.agent_name !== agent) return false;
+    if (dialer && !dialerLabels(r).includes(dialer)) return false;
+    if (status === "__none__") {
+      if (r.status?.trim()) return false;
+    } else if (status && r.status !== status) {
+      return false;
+    }
+    return true;
+  });
   // Named in the file, without characters a file name can't hold.
-  const filterTag = [dialer, agent]
+  const statusTag =
+    status === "__none__" ? "No status" : status || null;
+  const filterTag = [dialer, agent, statusTag]
     .filter(Boolean)
     .join(" - ")
     .replace(/[\\/:*?"<>|]/g, "");

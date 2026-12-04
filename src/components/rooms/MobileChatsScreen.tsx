@@ -150,7 +150,7 @@ function ChatRow({ room }: { room: MyRoom }) {
           {room.appointment_count != null && (
             <span
               className="flex shrink-0 items-center gap-0.5 text-[12px] tabular-nums text-muted"
-              title={`${room.appointment_count} left this shift (noon–noon)`}
+              title={`${room.appointment_count} booked today (12:00 AM–12:00 AM US Eastern)`}
             >
               <CalendarDays className="size-3.5" aria-hidden />
               {room.appointment_count}

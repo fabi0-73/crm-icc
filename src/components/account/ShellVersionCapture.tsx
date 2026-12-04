@@ -15,7 +15,14 @@ export function ShellVersionCapture() {
       const url = new URL(window.location.href);
       const android = url.searchParams.get("iccAndroid");
       const desktop = url.searchParams.get("iccDesktop");
-      if (android) localStorage.setItem(ANDROID_KEY, android);
+      if (android) {
+        localStorage.setItem(ANDROID_KEY, android);
+        try {
+          sessionStorage.setItem("icc:android-shell", "1");
+        } catch {
+          /* ignore */
+        }
+      }
       if (desktop) localStorage.setItem(DESKTOP_KEY, desktop);
 
       const w = window as Window & {

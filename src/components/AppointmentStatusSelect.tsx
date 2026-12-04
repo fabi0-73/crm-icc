@@ -4,6 +4,7 @@ import { useId, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Modal } from "@/components/Modal";
 import { Label, Textarea } from "@/components/ui/Field";
+import { useRooms } from "@/components/rooms/RoomsProvider";
 
 export const APPOINTMENT_STATUSES = [
   "Show No-Sale",
@@ -27,6 +28,7 @@ export function AppointmentStatusSelect({
   initialComment?: string | null;
 }) {
   const supabase = useMemo(() => createClient(), []);
+  const { refetch: refetchRooms } = useRooms();
   const commentId = useId();
   const [value, setValue] = useState(initial ?? "");
   const [comment, setComment] = useState(
@@ -57,6 +59,7 @@ export function AppointmentStatusSelect({
       setError(rpcError.message || "Could not save.");
       return false;
     }
+    void refetchRooms();
     return true;
   }
 

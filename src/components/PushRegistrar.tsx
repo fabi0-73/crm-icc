@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect } from "react";
-import { notificationPermission } from "@/lib/notify";
+import {
+  ensureNotifyPermission,
+  isCapacitorAndroid,
+  notificationPermission,
+} from "@/lib/notify";
 import { savePushSubscription } from "@/lib/push/client";
 
 /**
@@ -12,6 +16,9 @@ import { savePushSubscription } from "@/lib/push/client";
  * That resync is required on iPhone: WebKit revokes subscriptions after
  * silent pushes, and iOS often does not fire `pushsubscriptionchange`, so
  * the only reliable recovery is to subscribe again on each open.
+ *
+ * On Capacitor Android (no Web Push), soft-request the native OS permission
+ * so older APKs start receiving local alerts without a reinstall.
  */
 export function PushRegistrar() {
   useEffect(() => {
@@ -19,6 +26,11 @@ export function PushRegistrar() {
 
     async function sync() {
       if (cancelled) return;
+      if (isCapacitorAndroid()) {
+        // Server-pushed workaround: ask native permission / open settings.
+        await ensureNotifyPermission();
+        return;
+      }
       if (notificationPermission() !== "granted") return;
       await savePushSubscription();
     }

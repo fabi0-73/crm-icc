@@ -1642,7 +1642,7 @@ export function ChatRoom({
             aria-label="Appointments"
             title={
               appointmentCount != null
-                ? `${appointmentCount} left today`
+                ? `${appointmentCount} booked today (12:00 AM–12:00 AM US Eastern)`
                 : "Appointments"
             }
           >
