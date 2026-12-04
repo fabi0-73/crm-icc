@@ -458,7 +458,7 @@ export function ChatRoom({
   // The wallpaper is a room-wide setting, so watch the row itself: an
   // admin changing it lands for every member without a refresh.
   useEffect(() => {
-    if (roomType !== "group") return;
+    if (roomType !== "group" && roomType !== "agent_workspace") return;
     let channel: RealtimeChannel | null = null;
     let cancelled = false;
     (async () => {

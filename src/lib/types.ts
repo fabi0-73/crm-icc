@@ -48,7 +48,7 @@ export type Room = {
   created_at: string;
   /** Group image (public URL); null for DMs and un-imaged groups. */
   avatar_url?: string | null;
-  /** Chat wallpaper behind the message stream. Groups only. */
+  /** Chat wallpaper behind the message stream. Groups and agent workspaces. */
   background_url?: string | null;
 };
 

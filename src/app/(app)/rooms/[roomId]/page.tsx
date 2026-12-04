@@ -151,7 +151,11 @@ export default async function RoomPage({
       roomType={room.type}
       agentId={room.agent_id}
       roomAvatarUrl={room.avatar_url}
-      roomBackgroundUrl={room.type === "group" ? room.background_url : null}
+      roomBackgroundUrl={
+        room.type === "group" || room.type === "agent_workspace"
+          ? room.background_url
+          : null
+      }
       roomCreatedBy={room.created_by}
       dmOtherUserId={dmOther?.id ?? null}
       currentUserId={user.id}
