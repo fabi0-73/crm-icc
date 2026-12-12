@@ -206,10 +206,9 @@ export default async function UsersPage({
                         <RenameUserButton userId={u.id} name={u.full_name} />
                       </>
                     )}
-                    {/* Agent accounts are archived from the Agents page —
-                        flipping them here would leave agents.status and the
-                        login state disagreeing. A deletion the person started
-                        is finished here, and it does not erase their messages. */}
+                    {/* Activate restores login and, for agents, agents.status.
+                        A deletion the person started is finished here, and it
+                        does not erase their messages. */}
                     {u.deletion_completed_at ? null : u.deletion_requested_at &&
                       u.id !== self.id ? (
                       <ActionForm action={finishAccountDeletion}>
@@ -221,8 +220,6 @@ export default async function UsersPage({
                           Finish deletion
                         </button>
                       </ActionForm>
-                    ) : u.role === "agent" ? (
-                      <span className="text-muted">Manage on Agents</span>
                     ) : u.id === self.id ? null : u.is_active ? (
                       <ActionForm action={deactivateUser}>
                         <input type="hidden" name="user_id" value={u.id} />
@@ -240,7 +237,7 @@ export default async function UsersPage({
                           type="submit"
                           className="font-medium text-brand-600 hover:underline"
                         >
-                          Reactivate
+                          Activate
                         </button>
                       </ActionForm>
                     )}

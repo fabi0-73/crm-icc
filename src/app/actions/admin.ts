@@ -226,6 +226,27 @@ export async function deactivateUser(
     .eq("user_id", userId)
     .eq("role", "admin");
 
+  // Keep agents.status aligned when an agent is deactivated from Users.
+  const { data: agent } = await service
+    .from("agents")
+    .select("id")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (agent) {
+    await service.from("agents").update({ status: "archived" }).eq("id", agent.id);
+    await service
+      .from("assignments")
+      .update({
+        removed_at: new Date().toISOString(),
+        removed_by: actor.id,
+        removal_reason: "Agent archived",
+      })
+      .eq("agent_id", agent.id)
+      .is("removed_at", null);
+    revalidatePath("/agents");
+    revalidatePath(`/agents/${agent.id}`);
+  }
+
   await service.from("audit_logs").insert({
     actor_id: actor.id,
     action: "user.deactivated",
@@ -289,15 +310,20 @@ export async function reactivateUser(
     return { error: `Could not reactivate: ${unbanError.message}` };
   }
 
+  // Keep agents.status in sync with the login. Archived agents used to stay
+  // archived after a Users-page activate, so the Agents list still looked closed.
+  const { data: agent } = await service
+    .from("agents")
+    .select("id")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (agent) {
+    await service.from("agents").update({ status: "active" }).eq("id", agent.id);
+    revalidatePath("/agents");
+    revalidatePath(`/agents/${agent.id}`);
+  }
+
   if (target?.deletion_requested_at) {
-    const { data: agent } = await service
-      .from("agents")
-      .select("id")
-      .eq("user_id", userId)
-      .maybeSingle();
-    if (agent) {
-      await service.from("agents").update({ status: "active" }).eq("id", agent.id);
-    }
     const reopen = service
       .from("assignments")
       .update({ removed_at: null, removed_by: null, removal_reason: null })
@@ -320,7 +346,7 @@ export async function reactivateUser(
   return {
     success: cancelling
       ? "Deletion request cancelled. They can sign in again."
-      : "User reactivated.",
+      : "User activated.",
   };
 }
 

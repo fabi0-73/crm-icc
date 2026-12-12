@@ -6,7 +6,7 @@ import { SwapAssistantsButton } from "@/components/SwapAssistantsButton";
 import { AgentManagerSelect } from "@/components/AgentManagerSelect";
 import { DeleteAgentChatHistoryButton } from "@/components/DeleteAgentChatHistoryButton";
 import { ActionForm } from "@/components/ActionForm";
-import { archiveAgent, renameAgent } from "@/app/actions/agents";
+import { archiveAgent, renameAgent, unarchiveAgent } from "@/app/actions/agents";
 import { buttonClasses } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Field";
 import { BackIcon } from "@/components/icons";
@@ -314,7 +314,7 @@ export default async function AgentDetailPage({
           )}
         </div>
 
-        {agent.status === "active" && (
+        {agent.status === "active" ? (
           <ActionForm action={archiveAgent} className="space-y-2">
             <input type="hidden" name="agent_id" value={agent.id} />
             <button
@@ -323,6 +323,19 @@ export default async function AgentDetailPage({
             >
               Archive agent
             </button>
+          </ActionForm>
+        ) : (
+          <ActionForm action={unarchiveAgent} className="space-y-2">
+            <input type="hidden" name="agent_id" value={agent.id} />
+            <button
+              type="submit"
+              className="inline-flex h-8 items-center justify-center rounded-md border border-brand-200 bg-brand-50 px-3 text-[13px] font-medium text-brand-700 transition-colors hover:bg-brand-100 dark:border-brand-900/50 dark:bg-brand-950/40 dark:text-brand-300 dark:hover:bg-brand-950/60"
+            >
+              Activate agent
+            </button>
+            <p className="text-xs text-muted">
+              Restores their login. Re-assign assistants afterward if needed.
+            </p>
           </ActionForm>
         )}
       </section>
