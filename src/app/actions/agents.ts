@@ -178,7 +178,101 @@ export async function archiveAgent(
 
   revalidatePath("/agents");
   revalidatePath(`/agents/${agentId}`);
+  revalidatePath("/admin/users");
   return { success: "Agent archived." };
+}
+
+/**
+ * Undo archiveAgent: restore the agent record and let them sign in again.
+ * Assignments stay closed — re-staff from the agent page after activate.
+ */
+export async function unarchiveAgent(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const { profile: actor } = await requireRole(["admin"]);
+  const agentId = String(formData.get("agent_id") ?? "");
+  if (!agentId) return { error: "Missing agent." };
+
+  const service = createServiceClient();
+  const { data: agent, error: fetchError } = await service
+    .from("agents")
+    .select("id, user_id, display_name, status")
+    .eq("id", agentId)
+    .single();
+
+  if (fetchError || !agent) return { error: "Agent not found." };
+  if (agent.status === "active") return { success: "Agent is already active." };
+
+  const { data: profile } = await service
+    .from("profiles")
+    .select("deletion_completed_at")
+    .eq("id", agent.user_id)
+    .maybeSingle();
+  if (profile?.deletion_completed_at) {
+    return {
+      error:
+        "This deletion is finished. The login was removed and cannot be restored.",
+    };
+  }
+
+  const { error } = await service
+    .from("agents")
+    .update({ status: "active" })
+    .eq("id", agentId);
+  if (error) return { error: error.message };
+
+  const { error: profileError } = await service
+    .from("profiles")
+    .update({ is_active: true, deletion_requested_at: null })
+    .eq("id", agent.user_id);
+  if (profileError) {
+    await service.from("agents").update({ status: "archived" }).eq("id", agentId);
+    return { error: profileError.message };
+  }
+
+  const { error: unbanError } = await service.auth.admin.updateUserById(
+    agent.user_id,
+    { ban_duration: "none" },
+  );
+  if (unbanError) {
+    await service.from("agents").update({ status: "archived" }).eq("id", agentId);
+    await service
+      .from("profiles")
+      .update({ is_active: false })
+      .eq("id", agent.user_id);
+    return { error: `Could not activate: ${unbanError.message}` };
+  }
+
+  const { data: room } = await service
+    .from("rooms")
+    .select("id")
+    .eq("agent_id", agentId)
+    .eq("type", "agent_workspace")
+    .maybeSingle();
+
+  if (room) {
+    await service.from("messages").insert({
+      room_id: room.id,
+      sender_id: null,
+      kind: "system",
+      body: `${agent.display_name} was activated`,
+      metadata: { event: "agent_unarchived" },
+    });
+  }
+
+  await service.from("audit_logs").insert({
+    actor_id: actor.id,
+    action: "agent.unarchived",
+    target_type: "agent",
+    target_id: agentId,
+    metadata: { display_name: agent.display_name },
+  });
+
+  revalidatePath("/agents");
+  revalidatePath(`/agents/${agentId}`);
+  revalidatePath("/admin/users");
+  return { success: "Agent activated. Re-assign staff if needed." };
 }
 
 /**
