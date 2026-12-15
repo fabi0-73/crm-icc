@@ -79,6 +79,25 @@ export function leaveStatusTab(tabId: string): boolean {
   return !others;
 }
 
+/** Fire-and-forget clock-out when this was the last CRM tab. */
+export function maybeBeaconClockClose(tabId: string) {
+  if (!leaveStatusTab(tabId)) return;
+  try {
+    const body = new Blob(["{}"], { type: "application/json" });
+    if (!navigator.sendBeacon?.("/api/clock-offline", body)) {
+      void fetch("/api/clock-offline", {
+        method: "POST",
+        credentials: "include",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      }).catch(() => undefined);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Fire-and-forget Off Work when this was the last CRM tab. */
 export function maybeBeaconOffWork(tabId: string) {
   if (withinSetGrace()) return;
