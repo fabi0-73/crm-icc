@@ -28,11 +28,18 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const period = url.searchParams.get("period") ?? "today";
   const day = url.searchParams.get("day");
+  const end = url.searchParams.get("end") ?? day;
   const csv = url.searchParams.get("format") === "csv";
   if (!PERIODS.has(period)) {
     return new Response("Bad request", { status: 400 });
   }
-  if (period === "custom" && (day === null || !/^\d{4}-\d{2}-\d{2}$/.test(day))) {
+  if (
+    period === "custom" &&
+    (day === null ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+      end === null ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(end))
+  ) {
     return new Response("Bad request", { status: 400 });
   }
 
@@ -45,6 +52,7 @@ export async function GET(request: Request) {
   const { data, error } = await supabase.rpc("list_staff_status_totals", {
     p_period: period,
     p_day: period === "custom" ? day : null,
+    p_end_day: period === "custom" ? end : null,
   });
   if (error) return new Response("Could not load time worked", { status: 500 });
 
@@ -61,8 +69,8 @@ export async function GET(request: Request) {
   ]);
 
   const span =
-    period === "custom" && day
-      ? day
+    period === "custom" && day && end
+      ? `${day}_to_${end}`
       : period === "all"
         ? "all"
         : period;

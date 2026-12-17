@@ -185,7 +185,7 @@ export async function deactivateUser(
   const userId = String(formData.get("user_id") ?? "");
 
   if (!userId) return { error: "Missing user." };
-  if (userId === actor.id) return { error: "You cannot deactivate yourself." };
+  if (userId === actor.id) return { error: "You cannot archive yourself." };
 
   let service;
   try {
@@ -209,7 +209,7 @@ export async function deactivateUser(
   });
   if (banError) {
     await service.from("profiles").update({ is_active: true }).eq("id", userId);
-    return { error: `Could not deactivate: ${banError.message}` };
+    return { error: `Could not archive: ${banError.message}` };
   }
 
   // Free under_agent / leader assignment slots and demote room-admin so
@@ -226,6 +226,9 @@ export async function deactivateUser(
     .eq("user_id", userId)
     .eq("role", "admin");
 
+  // Stop lock-screen pushes for a closed account (login is already banned).
+  await service.from("push_subscriptions").delete().eq("user_id", userId);
+
   await service.from("audit_logs").insert({
     actor_id: actor.id,
     action: "user.deactivated",
@@ -235,7 +238,7 @@ export async function deactivateUser(
   });
 
   revalidatePath("/admin/users");
-  return { success: "User deactivated." };
+  return { success: "User archived." };
 }
 
 export async function reactivateUser(

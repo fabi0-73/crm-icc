@@ -56,7 +56,7 @@ export function Avatar({
   userId = null,
 }: {
   name: string;
-  size?: "sm" | "md" | "lg";
+  size?: "xs" | "sm" | "md" | "lg" | "xl";
   className?: string;
   /** Explicit image (group avatars, or a known profile URL). */
   src?: string | null;
@@ -71,7 +71,15 @@ export function Avatar({
   useEffect(() => setBroken(false), [picture]);
 
   const dim =
-    size === "sm" ? "h-9 w-9 text-xs" : size === "lg" ? "h-14 w-14 text-lg" : "h-11 w-11 text-sm";
+    size === "xs"
+      ? "h-7 w-7 text-[10px]"
+      : size === "sm"
+        ? "h-9 w-9 text-xs"
+        : size === "lg"
+          ? "h-10 w-10 text-sm"
+          : size === "xl"
+            ? "h-11 w-11 text-sm"
+            : "h-9 w-9 text-xs";
 
   if (picture && !broken) {
     return (

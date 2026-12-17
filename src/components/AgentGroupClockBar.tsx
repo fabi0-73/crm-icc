@@ -25,8 +25,9 @@ function eventTime(value: string | undefined): number | null {
 
 /**
  * Clock in / out for an agent group. Assistants and managers only.
- * Clock state is per group: clocking out only stops an assistant from
- * typing in this agent group until they clock in here again.
+ * Typing access only — does not set Working / Off Work (Office clock does).
+ * Clock state is per group: clocking out only stops typing in this agent
+ * group until they clock in here again.
  */
 export function AgentGroupClockBar({
   roomId,
@@ -72,18 +73,19 @@ export function AgentGroupClockBar({
       .eq("room_id", roomId)
       .maybeSingle();
     if (readError) return null;
-    // No row means assistants are in by default, while managers start out
-    // of each group until they explicitly clock into that group.
-    if (!data) return { clockedIn: userRole !== "manager", updatedMs: 0 };
+    // No row = clocked out. Everyone must press Clocking in! (posts chat text).
+    if (!data) return { clockedIn: false, updatedMs: 0 };
     const ms = Date.parse(data.updated_at);
     return {
       clockedIn: data.clocked_in === true,
       updatedMs: Number.isFinite(ms) ? ms : 0,
     };
-  }, [roomId, supabase, userId, userRole]);
+  }, [roomId, supabase, userId]);
 
   const acceptOwnClock = useCallback(
     (synced: OwnClock) => {
+      const stamp = synced.updatedMs > 0 ? synced.updatedMs : null;
+      if (!shouldApplyRemoteClock(stamp, lastAcceptedMs.current)) return;
       if (synced.updatedMs >= lastAcceptedMs.current) {
         lastAcceptedMs.current = synced.updatedMs;
       }
@@ -104,6 +106,26 @@ export function AgentGroupClockBar({
     setError(null);
     setConfirmFor(null);
     apply(null);
+
+    const loadOwnClock = async () => {
+      const synced = await readOwnClock();
+      if (cancelled || epochRef.current !== epoch) return;
+      if (synced) {
+        acceptOwnClock(synced);
+        setError(null);
+        return;
+      }
+      const { data, error: rpcError } = await supabase.rpc("get_my_staff_clock", {
+        p_room: roomId,
+      });
+      if (cancelled || epochRef.current !== epoch) return;
+      if (rpcError) {
+        setError(rpcError.message || "Could not load clock status.");
+      } else if (typeof data === "boolean" && lastAcceptedMs.current === 0) {
+        apply(data);
+        setError(null);
+      }
+    };
 
     void (async () => {
       await ensureRealtimeAuth(supabase);
@@ -146,44 +168,41 @@ export function AgentGroupClockBar({
         )
         .subscribe();
 
-      const synced = await readOwnClock();
-      if (cancelled || epochRef.current !== epoch) return;
-      if (synced) {
-        const stamp = synced.updatedMs > 0 ? synced.updatedMs : null;
-        if (shouldApplyRemoteClock(stamp, lastAcceptedMs.current)) {
-          acceptOwnClock(synced);
-        }
-        setError(null);
-      } else {
-        const { data, error: rpcError } = await supabase.rpc("get_my_staff_clock", {
-          p_room: roomId,
-        });
-        if (cancelled || epochRef.current !== epoch) return;
-        if (rpcError) {
-          setError(rpcError.message || "Could not load clock status.");
-        } else if (typeof data === "boolean" && lastAcceptedMs.current === 0) {
-          apply(data);
-          setError(null);
-        }
-      }
-      setReady(true);
+      await loadOwnClock();
+      if (!cancelled && epochRef.current === epoch) setReady(true);
     })();
+
+    // Phone/PWA: after background punch-out or a missed realtime event,
+    // refresh when the page is shown again so buttons match the server.
+    const onReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      if (cancelled || epochRef.current !== epoch || busyRef.current) return;
+      void loadOwnClock();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("pageshow", onReturn);
+    window.addEventListener("focus", onReturn);
 
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("pageshow", onReturn);
+      window.removeEventListener("focus", onReturn);
       if (channel) void supabase.removeChannel(channel);
     };
   }, [acceptOwnClock, apply, readOwnClock, roomId, supabase, userId]);
 
   function requestClock(next: boolean) {
     if (busyRef.current || !ready || clockedIn === null) return;
-    // Always confirm. Skipping when the highlight already matches left
-    // Clocking in! and Clocked out! dead after a stale status.
+    // Already in that state — do not open confirm or send again.
+    if (clockedIn === next) return;
     setConfirmFor(next);
   }
 
   async function setClock(next: boolean) {
     if (busyRef.current || !ready || clockedIn === null) return;
+    // Guard double-submit / pressing the active action again.
+    if (clockedIn === next) return;
     const epoch = epochRef.current;
     const previous = clockedIn;
     busyRef.current = true;
@@ -206,7 +225,10 @@ export function AgentGroupClockBar({
         acceptOwnClock(synced);
       } else if (rpcError) {
         apply(previous);
-      } else if (typeof data === "boolean") {
+      } else if (
+        typeof data === "boolean" &&
+        shouldApplyRemoteClock(null, lastAcceptedMs.current)
+      ) {
         apply(data);
       }
       // A newer own-row event may have arrived while this request was
@@ -232,35 +254,37 @@ export function AgentGroupClockBar({
 
   return (
     <>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-paper px-3 py-1.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-desk-border bg-desk-alt px-3 py-2">
         <button
           type="button"
-          disabled={busy || !ready}
+          disabled={busy || !ready || inNow}
           aria-pressed={inNow}
+          title={inNow ? "Already clocked in — clock out first" : undefined}
           onClick={() => requestClock(true)}
-          className={`h-8 rounded-full px-3 text-[12px] font-semibold disabled:opacity-50 ${
+          className={`h-9 rounded-full px-3.5 text-[12px] font-bold disabled:cursor-not-allowed ${
             inNow
-              ? "bg-brand-600 text-white"
-              : "bg-mist text-ink hover:bg-line"
+              ? "bg-desk-accent text-desk-on-accent opacity-100"
+              : "border border-desk-strong bg-transparent text-desk-text hover:bg-desk-hover disabled:opacity-50"
           }`}
         >
           Clocking in!
         </button>
         <button
           type="button"
-          disabled={busy || !ready}
+          disabled={busy || !ready || outNow}
           aria-pressed={outNow}
+          title={outNow ? "Already clocked out — clock in first" : undefined}
           onClick={() => requestClock(false)}
-          className={`h-8 rounded-full px-3 text-[12px] font-semibold disabled:opacity-50 ${
+          className={`h-9 rounded-full px-3.5 text-[12px] font-bold disabled:cursor-not-allowed ${
             outNow
-              ? "bg-ink-soft text-white ring-1 ring-line-strong"
-              : "bg-mist text-ink hover:bg-line"
+              ? "border border-desk-strong bg-desk-panel text-desk-text opacity-100"
+              : "border border-desk-strong bg-transparent text-desk-text hover:bg-desk-hover disabled:opacity-50"
           }`}
         >
           Clocked out!
         </button>
         {!ready && !error && (
-          <span className="text-[12px] text-muted">Loading clock…</span>
+          <span className="text-[12px] text-desk-muted">Loading clock…</span>
         )}
         {error && (
           <span className="text-[12px] text-red-600 dark:text-red-400">{error}</span>
@@ -274,7 +298,7 @@ export function AgentGroupClockBar({
           if (!busy) setConfirmFor(null);
         }}
       >
-        <p className="text-[14px] text-ink">
+        <p className="text-[14px] text-desk-text">
           Are you sure you want to {confirmingIn ? "clock in" : "clock out"}?
         </p>
         <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -282,7 +306,7 @@ export function AgentGroupClockBar({
             type="button"
             disabled={busy}
             onClick={() => setConfirmFor(null)}
-            className="h-10 rounded-xl bg-mist px-4 text-[13px] font-semibold text-ink hover:bg-line disabled:opacity-50 sm:h-9"
+            className="h-10 rounded-[10px] bg-desk-soft px-4 text-[13px] font-semibold text-desk-text hover:bg-desk-hover disabled:opacity-50 sm:h-9"
           >
             Cancel
           </button>
@@ -292,10 +316,10 @@ export function AgentGroupClockBar({
             onClick={() => {
               if (confirmFor !== null) void setClock(confirmFor);
             }}
-            className={`h-10 rounded-xl px-4 text-[13px] font-semibold text-white disabled:opacity-50 sm:h-9 ${
+            className={`h-10 rounded-[9px] px-4 text-[13px] font-semibold disabled:opacity-50 sm:h-9 ${
               confirmingIn
-                ? "bg-brand-600 hover:bg-brand-700"
-                : "bg-ink-soft hover:bg-[#1c1d21]"
+                ? "bg-desk-accent text-desk-on-accent hover:brightness-110"
+                : "bg-desk-danger text-white hover:brightness-110"
             }`}
           >
             {busy

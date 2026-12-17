@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { requireRole } from "@/lib/auth";
 import { hasAdminPowers } from "@/lib/roles";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -7,14 +8,12 @@ import { NewUserButton } from "@/components/NewUserButton";
 import { ResetPasswordButton } from "@/components/ResetPasswordButton";
 import { RenameUserButton } from "@/components/RenameUserButton";
 import { DeleteUserButton } from "@/components/DeleteUserButton";
+import { ArchiveUserButton } from "@/components/ArchiveUserButton";
+import { NameFilter } from "@/components/NameFilter";
 import { ActionForm } from "@/components/ActionForm";
-import {
-  deactivateUser,
-  finishAccountDeletion,
-  reactivateUser,
-} from "@/app/actions/admin";
+import { finishAccountDeletion, reactivateUser } from "@/app/actions/admin";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Table, TBody, Td, Th, THead } from "@/components/ui/Table";
+import { Avatar } from "@/components/Avatar";
 
 type WorkStatus = {
   user_id: string;
@@ -31,15 +30,17 @@ function formatMins(n: number) {
   return m ? `${h}h ${m}m` : `${h}h`;
 }
 
-function workLabel(s: WorkStatus | undefined) {
-  if (!s) return "—";
-  const name =
-    s.status === "working"
-      ? "Working"
-      : s.status === "break"
-        ? "Break"
-        : "Off Work";
-  return `${name} · W ${formatMins(s.working_minutes)} · B ${formatMins(s.break_minutes)}`;
+function roleLabel(role: string) {
+  if (role === "under_agent") return "Under agent";
+  if (role === "owner") return "Owner";
+  return role.charAt(0).toUpperCase() + role.slice(1);
+}
+
+function workMeta(s: WorkStatus | undefined) {
+  if (!s) return null;
+  if (s.status === "working") return `${formatMins(s.working_minutes)} worked`;
+  if (s.status === "break") return `Break · ${formatMins(s.break_minutes)}`;
+  return "Off Work";
 }
 
 /** id → username, from the auth emails. Empty map if the service key is absent. */
@@ -66,18 +67,29 @@ const STATUS_FILTERS = [
 
 type StatusFilter = (typeof STATUS_FILTERS)[number]["key"];
 
+function listHref(status: StatusFilter, q: string) {
+  const params = new URLSearchParams();
+  if (status !== "active") params.set("status", status);
+  if (q) params.set("q", q);
+  const qs = params.toString();
+  return qs ? `/admin/users?${qs}` : "/admin/users";
+}
+
 export default async function UsersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string }>;
+  searchParams: Promise<{ status?: string; q?: string }>;
 }) {
   // Managers reach this page to create assistants, and may delete
   // assistants (and only assistants). Everything else is admin-only.
   const { supabase, profile: self } = await requireRole(["admin", "manager"]);
   const isAdmin = hasAdminPowers(self.role);
-  const requested = (await searchParams).status;
+  const requested = await searchParams;
   const status: StatusFilter =
-    requested === "inactive" || requested === "all" ? requested : "active";
+    requested.status === "inactive" || requested.status === "all"
+      ? requested.status
+      : "active";
+  const q = requested.q?.trim().toLowerCase() ?? "";
 
   const [{ data: users, error }, usernames, statusRes] = await Promise.all([
     supabase
@@ -105,36 +117,54 @@ export default async function UsersPage({
       deletion_completed_at: string | null;
     }
   >;
+  const matched = q
+    ? all.filter((u) => {
+        const hay = [
+          u.full_name,
+          u.public_name,
+          usernames.get(u.id),
+          u.role,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      })
+    : all;
   const counts: Record<StatusFilter, number> = {
-    active: all.filter((u) => u.is_active).length,
-    inactive: all.filter((u) => !u.is_active).length,
-    all: all.length,
+    active: matched.filter((u) => u.is_active).length,
+    inactive: matched.filter((u) => !u.is_active).length,
+    all: matched.length,
   };
   // A finished deletion keeps the profile so old messages still show the
-  // name. Those rows, and ordinary deactivations, sit under Inactive.
-  const shown = all.filter((u) =>
+  // name. Those rows, and ordinary archives, sit under Inactive.
+  const shown = matched.filter((u) =>
     status === "all" ? true : status === "inactive" ? !u.is_active : u.is_active,
   );
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="h-full overflow-y-auto bg-desk-page">
       <PageHeader title="Users" actions={<NewUserButton actorRole={self.role} />} />
-      <div className="flex gap-2 border-b border-line bg-paper px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-desk-border bg-desk-page px-4 py-2.5">
         {STATUS_FILTERS.map((f) => {
           const selected = status === f.key;
           return (
             <Link
               key={f.key}
-              href={f.key === "active" ? "/admin/users" : `/admin/users?status=${f.key}`}
-              className={`flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium ${
-                selected ? "bg-brand-600 text-white" : "bg-secondary text-muted hover:text-ink"
+              href={listHref(f.key, q)}
+              className={`flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold ${
+                selected
+                  ? "bg-desk-accent text-desk-on-accent"
+                  : "border border-desk-strong text-desk-secondary hover:text-desk-text"
               }`}
               aria-current={selected ? "page" : undefined}
             >
               {f.label}
               <span
                 className={`rounded-full px-1.5 text-[11px] font-bold tabular-nums ${
-                  selected ? "bg-white/20 text-white" : "bg-line text-muted"
+                  selected
+                    ? "bg-desk-on-accent/15 text-desk-on-accent"
+                    : "bg-desk-alt text-desk-muted"
                 }`}
               >
                 {counts[f.key]}
@@ -142,151 +172,174 @@ export default async function UsersPage({
             </Link>
           );
         })}
+        <div className="ml-auto w-full sm:w-auto">
+          <Suspense fallback={<div className="h-8 sm:w-56" />}>
+            <NameFilter placeholder="Filter users" />
+          </Suspense>
+        </div>
       </div>
-      <Table>
-        <THead>
-          <Th>Name</Th>
-          <Th>Username</Th>
-          <Th>Role</Th>
-              <Th>Work status</Th>
-          <Th>Status</Th>
-          <Th>Actions</Th>
-        </THead>
-        <TBody>
-          {shown.map((u) => (
-            <tr key={u.id}>
-              <Td className="font-medium text-ink">
-                {u.full_name}
-                {/* The chat-facing name an assistant or agent picked. */}
-                {u.public_name?.trim() && u.public_name.trim() !== u.full_name && (
-                  <span className="block text-xs font-normal text-muted">
-                    Shows as {u.public_name.trim()}
-                  </span>
-                )}
-              </Td>
-              <Td className="font-mono text-xs text-muted">
-                {u.deletion_completed_at ? "removed" : (usernames.get(u.id) ?? "—")}
-              </Td>
-              <Td className="capitalize text-muted">{u.role === "under_agent" ? "under agent" : u.role === "owner" ? "owner" : u.role}</Td>
-              <Td className="text-[12px] text-muted">
-                {u.role === "assistant"
-                  ? workLabel(workById.get(u.id))
-                  : "—"}
-              </Td>
-              <Td>
-                <span
-                  className={`inline-flex items-center gap-1.5 ${
-                    u.is_active ? "text-ink" : "text-muted"
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      u.is_active ? "bg-emerald-500" : "bg-line-strong"
-                    }`}
-                  />
-                  {u.is_active
-                    ? "Active"
-                    : u.deletion_completed_at
-                      ? "Deleted"
-                      : u.deletion_requested_at
-                        ? "Deletion requested"
-                        : "Inactive"}
-                </span>
-              </Td>
-              <Td>
-                {isAdmin ? (
-                  <div className="flex items-center gap-4">
-                    {u.deletion_completed_at ? (
-                      <span className="text-muted">Login removed</span>
-                    ) : u.id === self.id ? (
-                      <span className="text-muted">You</span>
-                    ) : (
-                      <>
-                        <ResetPasswordButton userId={u.id} name={u.full_name} />
-                        <RenameUserButton userId={u.id} name={u.full_name} />
-                      </>
+
+      <ul className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+        {shown.map((u) => {
+          const username = u.deletion_completed_at
+            ? "removed"
+            : (usernames.get(u.id) ?? "—");
+          const work = u.role === "assistant" ? workMeta(workById.get(u.id)) : null;
+          const statusText = u.is_active
+            ? "Active"
+            : u.deletion_completed_at
+              ? "Deleted"
+              : u.deletion_requested_at
+                ? "Deletion requested"
+                : "Archived";
+
+          const primaryAction = (() => {
+            if (isAdmin) {
+              if (u.deletion_completed_at) {
+                return (
+                  <span className="text-[12px] text-desk-muted">Login removed</span>
+                );
+              }
+              if (u.id === self.id) {
+                return <span className="text-[12px] text-desk-muted">You</span>;
+              }
+              if (u.deletion_requested_at) {
+                return (
+                  <ActionForm action={finishAccountDeletion}>
+                    <input type="hidden" name="user_id" value={u.id} />
+                    <button
+                      type="submit"
+                      className="inline-flex h-8 items-center rounded-md border border-red-200 px-2.5 text-[13px] font-medium text-red-700 hover:bg-red-50 dark:border-red-900/50 dark:text-red-300 dark:hover:bg-red-950/40"
+                    >
+                      Finish deletion
+                    </button>
+                  </ActionForm>
+                );
+              }
+              if (u.role === "agent") {
+                return (
+                  <span className="text-[12px] text-desk-muted">Manage on Agents</span>
+                );
+              }
+              if (u.is_active) {
+                return <ArchiveUserButton userId={u.id} name={u.full_name} />;
+              }
+              return (
+                <ActionForm action={reactivateUser}>
+                  <input type="hidden" name="user_id" value={u.id} />
+                  <button
+                    type="submit"
+                    className="inline-flex h-8 items-center rounded-md border border-desk-accent-border px-2.5 text-[13px] font-medium text-desk-accent-text hover:bg-desk-accent-soft"
+                  >
+                    Reactivate
+                  </button>
+                </ActionForm>
+              );
+            }
+            if (
+              u.role === "assistant" &&
+              u.id !== self.id &&
+              !u.deletion_requested_at
+            ) {
+              return <DeleteUserButton userId={u.id} name={u.full_name} />;
+            }
+            if (u.deletion_requested_at && !u.deletion_completed_at) {
+              return (
+                <span className="text-[12px] text-desk-muted">Waiting for an admin</span>
+              );
+            }
+            return <span className="text-[12px] text-desk-muted">—</span>;
+          })();
+
+          return (
+            <li
+              key={u.id}
+              className="flex items-center gap-3 rounded-[12px] border border-desk-border bg-desk-panel p-3.5"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <Avatar name={u.full_name} userId={u.id} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[14px] font-semibold text-desk-text">
+                    {u.full_name}
+                  </p>
+                  {u.public_name?.trim() &&
+                    u.public_name.trim() !== u.full_name && (
+                      <p className="truncate text-[11px] text-desk-muted">
+                        Shows as {u.public_name.trim()}
+                      </p>
                     )}
-                    {/* Agent accounts are archived from the Agents page —
-                        flipping them here would leave agents.status and the
-                        login state disagreeing. A deletion the person started
-                        is finished here, and it does not erase their messages. */}
-                    {u.deletion_completed_at ? null : u.deletion_requested_at &&
-                      u.id !== self.id ? (
-                      <ActionForm action={finishAccountDeletion}>
-                        <input type="hidden" name="user_id" value={u.id} />
-                        <button
-                          type="submit"
-                          className="font-medium text-red-600 hover:underline"
-                        >
-                          Finish deletion
-                        </button>
-                      </ActionForm>
-                    ) : u.role === "agent" ? (
-                      <span className="text-muted">Manage on Agents</span>
-                    ) : u.id === self.id ? null : u.is_active ? (
-                      <ActionForm action={deactivateUser}>
-                        <input type="hidden" name="user_id" value={u.id} />
-                        <button
-                          type="submit"
-                          className="font-medium text-red-600 hover:underline"
-                        >
-                          Deactivate
-                        </button>
-                      </ActionForm>
-                    ) : (
-                      <ActionForm action={reactivateUser}>
-                        <input type="hidden" name="user_id" value={u.id} />
-                        <button
-                          type="submit"
-                          className="font-medium text-brand-600 hover:underline"
-                        >
-                          Reactivate
-                        </button>
-                      </ActionForm>
-                    )}
-                    {u.deletion_requested_at &&
-                      !u.deletion_completed_at &&
-                      u.id !== self.id && (
-                        <ActionForm action={reactivateUser}>
-                          <input type="hidden" name="user_id" value={u.id} />
-                          <input type="hidden" name="intent" value="cancel-deletion" />
-                          <button
-                            type="submit"
-                            className="font-medium text-brand-600 hover:underline"
-                          >
-                            Cancel deletion
-                          </button>
-                        </ActionForm>
-                      )}
-                    {u.id !== self.id && !u.deletion_requested_at && (
-                      <DeleteUserButton userId={u.id} name={u.full_name} />
-                    )}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-desk-muted">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          u.is_active ? "bg-emerald-500" : "bg-line-strong"
+                        }`}
+                      />
+                      {statusText}
+                    </span>
+                    <span>
+                      {roleLabel(u.role)}
+                      <span className="text-desk-faint"> · </span>
+                      <span className="font-mono">{username}</span>
+                    </span>
+                    {work && <span className="tabular-nums">{work}</span>}
                   </div>
-                ) : u.role === "assistant" &&
-                  u.id !== self.id &&
-                  !u.deletion_requested_at ? (
-                  // Managers get exactly one control: removing an assistant.
-                  // The server re-checks this — the UI only decides what to
-                  // show. A deletion the person started is finished by an admin
-                  // and keeps their messages.
-                  <DeleteUserButton userId={u.id} name={u.full_name} />
-                ) : u.deletion_requested_at && !u.deletion_completed_at ? (
-                  <span className="text-muted">Waiting for an admin</span>
-                ) : (
-                  <span className="text-muted">—</span>
-                )}
-              </Td>
-            </tr>
-          ))}
-          {shown.length === 0 && (
-            <tr>
-              <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted">
-                {status === "inactive" ? "No inactive accounts." : "No accounts."}
-              </td>
-            </tr>
-          )}
-        </TBody>
-      </Table>
+                  {isAdmin &&
+                    u.id !== self.id &&
+                    !u.deletion_completed_at && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+                        {!u.deletion_requested_at && (
+                          <>
+                            <ResetPasswordButton
+                              userId={u.id}
+                              name={u.full_name}
+                            />
+                            <RenameUserButton
+                              userId={u.id}
+                              name={u.full_name}
+                            />
+                            <DeleteUserButton
+                              userId={u.id}
+                              name={u.full_name}
+                              variant="link"
+                            />
+                          </>
+                        )}
+                        {u.deletion_requested_at &&
+                          !u.deletion_completed_at && (
+                            <ActionForm action={reactivateUser}>
+                              <input type="hidden" name="user_id" value={u.id} />
+                              <input
+                                type="hidden"
+                                name="intent"
+                                value="cancel-deletion"
+                              />
+                              <button
+                                type="submit"
+                                className="font-medium text-desk-accent-text hover:underline"
+                              >
+                                Cancel deletion
+                              </button>
+                            </ActionForm>
+                          )}
+                      </div>
+                    )}
+                </div>
+              </div>
+              <div className="shrink-0">{primaryAction}</div>
+            </li>
+          );
+        })}
+        {shown.length === 0 && (
+          <li className="col-span-full px-2 py-10 text-center text-sm text-desk-muted">
+            {q
+              ? "No accounts match that filter."
+              : status === "inactive"
+                ? "No inactive accounts."
+                : "No accounts."}
+          </li>
+        )}
+      </ul>
     </div>
   );
 }

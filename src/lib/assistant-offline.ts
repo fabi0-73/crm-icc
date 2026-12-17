@@ -7,8 +7,10 @@ const TABS_KEY = "icc-status-tabs";
 const JUST_SET_KEY = "icc-status-just-set";
 /** Ignore offline beacons right after a manual status click (reload race). */
 export const STATUS_SET_GRACE_MS = 4_000;
-/** Other tabs are considered alive if they beat within this window. */
-export const TAB_ALIVE_MS = 20_000;
+/** Other tabs are considered alive if they beat within this window.
+ *  Wider than a single Chrome background throttle tick so a hidden tab
+ *  is less often treated as gone when the visible tab closes. */
+export const TAB_ALIVE_MS = 45_000;
 
 type TabsMap = Record<string, number>;
 
@@ -79,41 +81,18 @@ export function leaveStatusTab(tabId: string): boolean {
   return !others;
 }
 
-/** Fire-and-forget clock-out when this was the last CRM tab. */
+/**
+ * Last CRM tab closed. Clock / hours must stay open until Office clock out
+ * (or group Clocked out! for typing). Only updates the multi-tab map.
+ */
 export function maybeBeaconClockClose(tabId: string) {
-  if (!leaveStatusTab(tabId)) return;
-  try {
-    const body = new Blob(["{}"], { type: "application/json" });
-    if (!navigator.sendBeacon?.("/api/clock-offline", body)) {
-      void fetch("/api/clock-offline", {
-        method: "POST",
-        credentials: "include",
-        keepalive: true,
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      }).catch(() => undefined);
-    }
-  } catch {
-    /* ignore */
-  }
+  leaveStatusTab(tabId);
 }
 
-/** Fire-and-forget Off Work when this was the last CRM tab. */
+/**
+ * Legacy helper — must not beacon Off Work or punch clocks.
+ * Hours are Office clock in → Office clock out only.
+ */
 export function maybeBeaconOffWork(tabId: string) {
-  if (withinSetGrace()) return;
-  if (!leaveStatusTab(tabId)) return;
-  try {
-    const body = new Blob(["{}"], { type: "application/json" });
-    if (!navigator.sendBeacon?.("/api/assistant-offline", body)) {
-      void fetch("/api/assistant-offline", {
-        method: "POST",
-        credentials: "include",
-        keepalive: true,
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      }).catch(() => undefined);
-    }
-  } catch {
-    /* ignore */
-  }
+  leaveStatusTab(tabId);
 }

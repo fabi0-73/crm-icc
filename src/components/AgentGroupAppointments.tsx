@@ -191,21 +191,21 @@ function SortHeader({
         onClick={() => onSort(col)}
         title={hint}
         aria-label={`${label}: ${hint}`}
-        className={`inline-flex items-center gap-1.5 hover:text-ink ${
-          active ? "text-ink" : "text-muted"
+        className={`inline-flex items-center gap-1.5 hover:text-desk-text ${
+          active ? "text-desk-text" : "text-desk-muted"
         }`}
       >
         <span>{label}</span>
         {dateCol ? (
           dateBadge ? (
             <span
-              className="rounded-md bg-brand-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+              className="rounded-md bg-desk-accent px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-desk-on-accent"
               aria-hidden
             >
               {dateBadge}
             </span>
           ) : (
-            <span className="text-[11px] font-semibold text-muted/80" aria-hidden>
+            <span className="text-[11px] font-semibold text-desk-faint" aria-hidden>
               ↕
             </span>
           )
@@ -213,8 +213,8 @@ function SortHeader({
           <span
             className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
               active
-                ? "bg-brand-600 text-white"
-                : "border border-line bg-paper text-ink"
+                ? "bg-desk-accent text-desk-on-accent"
+                : "border border-desk-border bg-desk-panel text-desk-text"
             }`}
             aria-hidden
           >
@@ -419,7 +419,7 @@ export function AgentGroupAppointments({
 
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-desk-border px-4 py-3">
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <div className="flex flex-wrap gap-1">
             {(Object.keys(PERIOD_LABELS) as Period[]).map((p) => (
@@ -431,8 +431,8 @@ export function AgentGroupAppointments({
                 disabled={searchActive}
                 className={`h-8 rounded-lg px-3 text-[12px] font-semibold ${
                   period === p && !searchActive
-                    ? "bg-brand-600 text-white"
-                    : "bg-mist text-muted hover:text-ink disabled:opacity-50"
+                    ? "bg-desk-accent text-desk-on-accent"
+                    : "bg-desk-soft text-desk-muted hover:text-desk-text disabled:opacity-50"
                 }`}
               >
                 {PERIOD_LABELS[p]}
@@ -441,7 +441,7 @@ export function AgentGroupAppointments({
           </div>
           {useCustomRange && (
             <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+              <label className="inline-flex items-center gap-1.5 text-[12px] text-desk-muted">
                 <span>From</span>
                 <Input
                   type="date"
@@ -451,7 +451,7 @@ export function AgentGroupAppointments({
                   className="h-8 w-auto py-1"
                 />
               </label>
-              <label className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+              <label className="inline-flex items-center gap-1.5 text-[12px] text-desk-muted">
                 <span>To</span>
                 <Input
                   type="date"
@@ -477,7 +477,7 @@ export function AgentGroupAppointments({
               setStatusFilter(e.target.value as StatusFilter)
             }
             aria-label="Filter by status"
-            className="h-8 max-w-[11rem] rounded-lg border border-line bg-paper px-2 text-[12px] font-semibold text-ink"
+            className="h-8 max-w-[11rem] rounded-lg border border-desk-border bg-desk-panel px-2 text-[12px] font-semibold text-desk-text"
           >
             <option value="">All statuses</option>
             <option value="__none__">No status</option>
@@ -494,7 +494,7 @@ export function AgentGroupAppointments({
             value={assistantFilter}
             onChange={(e) => setAssistantFilter(e.target.value)}
             aria-label="Filter by assistant"
-            className="h-8 max-w-[11rem] rounded-lg border border-line bg-paper px-2 text-[12px] font-semibold text-ink"
+            className="h-8 max-w-[11rem] rounded-lg border border-desk-border bg-desk-panel px-2 text-[12px] font-semibold text-desk-text"
           >
             <option value="">All assistants</option>
             {assistants.map((name) => (
@@ -508,7 +508,7 @@ export function AgentGroupAppointments({
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-mist px-3 text-[12px] font-semibold text-ink hover:bg-line"
+            className="inline-flex h-8 items-center gap-1.5 rounded-[9px] bg-desk-soft px-3 text-[12px] font-semibold text-desk-text hover:bg-desk-hover"
             aria-label="Search appointments"
             title="Search Policy #, client, or phone"
           >
@@ -520,7 +520,7 @@ export function AgentGroupAppointments({
           <a
             href={`/api/appointments/export?${exportQuery}`}
             download
-            className="inline-flex h-8 items-center rounded-full bg-brand-600 px-3 text-[12px] font-semibold text-white hover:bg-brand-700"
+            className="inline-flex h-8 items-center rounded-[9px] bg-desk-accent px-3 text-[12px] font-semibold text-desk-on-accent hover:brightness-110"
           >
             Excel
           </a>
@@ -529,7 +529,7 @@ export function AgentGroupAppointments({
           <a
             href={`/api/appointments/export?${exportQuery}&format=csv`}
             download
-            className="inline-flex h-8 items-center rounded-full bg-mist px-3 text-[12px] font-semibold text-ink hover:bg-line"
+            className="inline-flex h-8 items-center rounded-[9px] bg-desk-soft px-3 text-[12px] font-semibold text-desk-text hover:bg-desk-hover"
           >
             CSV
           </a>
@@ -537,9 +537,9 @@ export function AgentGroupAppointments({
       </div>
 
       {searchOpen && (
-        <div className="flex items-center gap-2 border-b border-line px-4 py-2">
+        <div className="flex items-center gap-2 border-b border-desk-border px-4 py-2">
           <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-desk-muted" />
             <Input
               type="search"
               value={search}
@@ -553,7 +553,7 @@ export function AgentGroupAppointments({
               <button
                 type="button"
                 onClick={clearSearch}
-                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-muted hover:bg-mist hover:text-ink"
+                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-desk-muted hover:bg-desk-soft hover:text-desk-text"
                 aria-label="Clear search"
                 title="Clear search"
               >
@@ -564,14 +564,14 @@ export function AgentGroupAppointments({
           <button
             type="button"
             onClick={closeSearch}
-            className="h-10 shrink-0 rounded-full px-3 text-[13px] font-medium text-muted hover:bg-mist hover:text-ink"
+            className="h-10 shrink-0 rounded-full px-3 text-[13px] font-medium text-desk-muted hover:bg-desk-soft hover:text-desk-text"
           >
             Done
           </button>
         </div>
       )}
 
-      <p className="px-4 pt-3 text-[13px] text-muted">
+      <p className="px-4 pt-3 text-[13px] text-desk-muted">
         {loading
           ? "Loading…"
           : searchActive
@@ -594,7 +594,7 @@ export function AgentGroupAppointments({
       )}
 
       {!loading && shown.length === 0 ? (
-        <p className="px-4 py-10 text-center text-sm text-muted">
+        <p className="px-4 py-10 text-center text-sm text-desk-muted">
           {searchActive
             ? "No appointments match that search."
             : assistantFilter || statusFilter
@@ -609,14 +609,14 @@ export function AgentGroupAppointments({
             return (
               <article
                 key={r.id}
-                className="rounded-2xl border border-line bg-paper p-3 shadow-sm"
+                className="rounded-[12px] border border-desk-border bg-desk-panel p-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-[14px] font-semibold text-ink">
+                    <p className="truncate text-[14px] font-semibold text-desk-text">
                       {r.client_name || "—"}
                     </p>
-                    <p className="mt-0.5 text-[12px] text-muted">
+                    <p className="mt-0.5 text-[12px] text-desk-muted">
                       {day(r.appt_date)} · {hour(r.appt_time, r.appt_tz)}
                     </p>
                   </div>
@@ -628,37 +628,37 @@ export function AgentGroupAppointments({
                 </div>
                 <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
                   <div>
-                    <dt className="text-muted">Policy</dt>
-                    <dd className="text-ink">{r.policy_number || "—"}</dd>
+                    <dt className="text-desk-muted">Policy</dt>
+                    <dd className="text-desk-text">{r.policy_number || "—"}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted">Dialer</dt>
-                    <dd className="truncate text-ink">{r.dialer || "—"}</dd>
+                    <dt className="text-desk-muted">Dialer</dt>
+                    <dd className="truncate text-desk-text">{r.dialer || "—"}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted">Booked</dt>
-                    <dd className="text-ink">{day(r.booked_on)}</dd>
+                    <dt className="text-desk-muted">Booked</dt>
+                    <dd className="text-desk-text">{day(r.booked_on)}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted">Phone</dt>
+                    <dt className="text-desk-muted">Phone</dt>
                     <dd>
                       <a
                         href={`tel:${r.phone}`}
-                        className="text-brand-700 hover:underline dark:text-brand-300"
+                        className="text-desk-accent-text hover:underline"
                       >
                         {r.phone}
                       </a>
                     </dd>
                   </div>
                 </dl>
-                <div className="mt-3 border-t border-line pt-2">
-                  <p className="text-[12px] font-medium text-muted">Comments</p>
+                <div className="mt-3 border-t border-desk-border pt-2">
+                  <p className="text-[12px] font-medium text-desk-muted">Comments</p>
                   {notes.length === 0 ? (
-                    <p className="mt-1 text-[13px] text-muted">No comments.</p>
+                    <p className="mt-1 text-[13px] text-desk-muted">No comments.</p>
                   ) : (
                     <ul className="mt-1 space-y-1">
                       {notes.map((c) => (
-                        <li key={c.id} className="text-[13px] text-ink">
+                        <li key={c.id} className="text-[13px] text-desk-text">
                           <span className="font-medium">{c.author_name}: </span>
                           {c.body}
                         </li>
@@ -691,7 +691,7 @@ export function AgentGroupAppointments({
                           busyId === r.id || !(drafts[r.id] ?? "").trim()
                         }
                         onClick={() => void addComment(r.id)}
-                        className="h-10 shrink-0 rounded-full bg-brand-600 px-4 text-[13px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                        className="h-10 shrink-0 rounded-[9px] bg-desk-accent px-4 text-[13px] font-semibold text-desk-on-accent hover:brightness-110 disabled:opacity-50"
                       >
                         {busyId === r.id ? "Saving…" : "Add"}
                       </button>
@@ -704,7 +704,7 @@ export function AgentGroupAppointments({
         </div>
         <div className="hidden overflow-x-auto sm:block">
           <table className="w-full min-w-[860px] text-left text-[13px]">
-            <thead className="border-b border-line bg-mist/50 text-[12px] text-muted">
+            <thead className="border-b border-desk-border bg-desk-alt text-[12px] text-desk-muted">
               <tr>
                 <SortHeader
                   col="booked"
@@ -777,14 +777,14 @@ export function AgentGroupAppointments({
                 const notes = comments.filter((c) => c.appointment_id === r.id);
                 return (
                   <Fragment key={r.id}>
-                    <tr className="border-t border-line text-ink">
+                    <tr className="border-t border-desk-border text-desk-text">
                       <td className="whitespace-nowrap px-4 py-2">{day(r.booked_on)}</td>
                       <td className="px-3 py-2">{r.policy_number || "—"}</td>
                       <td className="px-3 py-2">{r.client_name || "—"}</td>
                       <td className="whitespace-nowrap px-3 py-2">
                         <a
                           href={`tel:${r.phone}`}
-                          className="text-brand-700 hover:underline dark:text-brand-300"
+                          className="text-desk-accent-text hover:underline"
                         >
                           {r.phone}
                         </a>
@@ -802,15 +802,15 @@ export function AgentGroupAppointments({
                       </td>
                       <td className="px-4 py-2">{r.dialer || "—"}</td>
                     </tr>
-                    <tr className="border-b border-line">
-                      <td colSpan={8} className="bg-mist/30 px-4 py-2">
-                        <p className="text-[12px] font-medium text-muted">Comments</p>
+                    <tr className="border-b border-desk-border">
+                      <td colSpan={8} className="bg-desk-alt px-4 py-2">
+                        <p className="text-[12px] font-medium text-desk-muted">Comments</p>
                         {notes.length === 0 ? (
-                          <p className="mt-1 text-[13px] text-muted">No comments.</p>
+                          <p className="mt-1 text-[13px] text-desk-muted">No comments.</p>
                         ) : (
                           <ul className="mt-1 space-y-1">
                             {notes.map((c) => (
-                              <li key={c.id} className="text-[13px] text-ink">
+                              <li key={c.id} className="text-[13px] text-desk-text">
                                 <span className="font-medium">{c.author_name}: </span>
                                 {c.body}
                               </li>
@@ -843,7 +843,7 @@ export function AgentGroupAppointments({
                                 busyId === r.id || !(drafts[r.id] ?? "").trim()
                               }
                               onClick={() => void addComment(r.id)}
-                              className="h-10 shrink-0 rounded-full bg-brand-600 px-4 text-[13px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                              className="h-10 shrink-0 rounded-[9px] bg-desk-accent px-4 text-[13px] font-semibold text-desk-on-accent hover:brightness-110 disabled:opacity-50"
                             >
                               {busyId === r.id ? "Saving…" : "Add"}
                             </button>

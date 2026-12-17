@@ -26,15 +26,47 @@ export type AssistantStatusRow = {
   public_name?: string | null;
 };
 
+export type BreakRulesRow = {
+  user_id: string;
+  shift_started_at: string | null;
+  shift_ends_at: string | null;
+  cutoff_at: string | null;
+  work_seconds: number;
+  work_to_main_seconds: number;
+  main_status: string;
+  main_deadline_at: string | null;
+  main_window_left_seconds: number | null;
+  can_break: boolean;
+  break_kind: string | null;
+  max_break_seconds: number | null;
+  remaining_break_seconds: number | null;
+  break_limit_minutes: number | null;
+  effective_cap_minutes: number | null;
+  break_used_seconds: number;
+  cooldown_ends_at: string | null;
+  cooldown_left_seconds: number;
+  current_break_kind: string | null;
+  current_break_started_at: string | null;
+  current_break_max_seconds: number | null;
+  standing_end_time: string | null;
+  override_end_time: string | null;
+  override_day: string | null;
+  message: string | null;
+};
+
 type Ctx = {
   canView: boolean;
   /** Assistant or manager: may set their own status. */
   canSet: boolean;
   statuses: Map<string, AssistantStatusRow>;
   myStatus: AssistantStatusRow | null;
+  breakRules: BreakRulesRow | null;
   busy: boolean;
   lastError: string | null;
-  setMyStatus: (status: AssistantStatusValue) => Promise<void>;
+  setMyStatus: (
+    status: AssistantStatusValue,
+    breakMinutes?: number,
+  ) => Promise<void>;
   refresh: () => Promise<void>;
 };
 
@@ -83,6 +115,51 @@ function parseRpcRow(data: unknown): Record<string, unknown> | null {
   return null;
 }
 
+function breakRulesFrom(raw: Record<string, unknown> | null): BreakRulesRow | null {
+  if (!raw) return null;
+  return {
+    user_id: String(raw.user_id ?? ""),
+    shift_started_at: (raw.shift_started_at as string) ?? null,
+    shift_ends_at: (raw.shift_ends_at as string) ?? null,
+    cutoff_at: (raw.cutoff_at as string) ?? null,
+    work_seconds: Number(raw.work_seconds ?? 0),
+    work_to_main_seconds: Number(raw.work_to_main_seconds ?? 0),
+    main_status: String(raw.main_status ?? "n_a"),
+    main_deadline_at: (raw.main_deadline_at as string) ?? null,
+    main_window_left_seconds:
+      raw.main_window_left_seconds == null
+        ? null
+        : Number(raw.main_window_left_seconds),
+    can_break: Boolean(raw.can_break),
+    break_kind: (raw.break_kind as string) ?? null,
+    max_break_seconds:
+      raw.max_break_seconds == null ? null : Number(raw.max_break_seconds),
+    remaining_break_seconds:
+      raw.remaining_break_seconds == null
+        ? null
+        : Number(raw.remaining_break_seconds),
+    break_limit_minutes:
+      raw.break_limit_minutes == null ? null : Number(raw.break_limit_minutes),
+    effective_cap_minutes:
+      raw.effective_cap_minutes == null
+        ? null
+        : Number(raw.effective_cap_minutes),
+    break_used_seconds: Number(raw.break_used_seconds ?? 0),
+    cooldown_ends_at: (raw.cooldown_ends_at as string) ?? null,
+    cooldown_left_seconds: Number(raw.cooldown_left_seconds ?? 0),
+    current_break_kind: (raw.current_break_kind as string) ?? null,
+    current_break_started_at: (raw.current_break_started_at as string) ?? null,
+    current_break_max_seconds:
+      raw.current_break_max_seconds == null
+        ? null
+        : Number(raw.current_break_max_seconds),
+    standing_end_time: (raw.standing_end_time as string) ?? null,
+    override_end_time: (raw.override_end_time as string) ?? null,
+    override_day: (raw.override_day as string) ?? null,
+    message: (raw.message as string) ?? null,
+  };
+}
+
 export function AssistantStatusProvider({
   userId,
   role,
@@ -99,6 +176,7 @@ export function AssistantStatusProvider({
     () => new Map(),
   );
   const [myStatus, setMyStatusState] = useState<AssistantStatusRow | null>(null);
+  const [breakRules, setBreakRules] = useState<BreakRulesRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -124,7 +202,10 @@ export function AssistantStatusProvider({
       }
     }
     if (canSet) {
-      const { data, error } = await supabase.rpc("get_my_assistant_status");
+      const [{ data, error }, rulesRes] = await Promise.all([
+        supabase.rpc("get_my_assistant_status"),
+        supabase.rpc("get_my_break_rules"),
+      ]);
       if (error) {
         // Don't clobber a good local status with a failed read.
         console.warn("get_my_assistant_status", error.message);
@@ -133,6 +214,9 @@ export function AssistantStatusProvider({
       const raw = parseRpcRow(data);
       if (raw) {
         setMyStatusState(rowFrom(raw, userId));
+      }
+      if (!rulesRes.error) {
+        setBreakRules(breakRulesFrom(parseRpcRow(rulesRes.data)));
       }
       // If empty, keep whatever we already show (never force Off Work).
     }
@@ -144,7 +228,8 @@ export function AssistantStatusProvider({
 
   useEffect(() => {
     if (!canSet && !canView) return;
-    const id = window.setInterval(() => setTick((t) => t + 1), 60_000);
+    // Break max length / cooldown need a tighter poll than the old 60s status tick.
+    const id = window.setInterval(() => setTick((t) => t + 1), 10_000);
     return () => window.clearInterval(id);
   }, [canSet, canView]);
 
@@ -173,7 +258,7 @@ export function AssistantStatusProvider({
   }, [canView, canSet, refresh, supabase, userId]);
 
   const setMyStatus = useCallback(
-    async (status: AssistantStatusValue) => {
+    async (status: AssistantStatusValue, breakMinutes?: number) => {
       if (!canSet || busyRef.current) return;
       busyRef.current = true;
       setBusy(true);
@@ -193,9 +278,13 @@ export function AssistantStatusProvider({
         ),
       );
       try {
-        const { data, error } = await supabase.rpc("set_assistant_status", {
+        const args: { p_status: string; p_break_minutes?: number } = {
           p_status: status,
-        });
+        };
+        if (status === "break" && breakMinutes != null) {
+          args.p_break_minutes = breakMinutes;
+        }
+        const { data, error } = await supabase.rpc("set_assistant_status", args);
         if (error) {
           console.warn("set_assistant_status", error.message);
           setLastError(error.message);
@@ -229,12 +318,23 @@ export function AssistantStatusProvider({
       canSet,
       statuses,
       myStatus,
+      breakRules,
       busy,
       lastError,
       setMyStatus,
       refresh,
     }),
-    [canView, canSet, statuses, myStatus, busy, lastError, setMyStatus, refresh],
+    [
+      canView,
+      canSet,
+      statuses,
+      myStatus,
+      breakRules,
+      busy,
+      lastError,
+      setMyStatus,
+      refresh,
+    ],
   );
 
   return (
@@ -252,6 +352,7 @@ export function useAssistantStatuses() {
       canSet: false,
       statuses: new Map<string, AssistantStatusRow>(),
       myStatus: null,
+      breakRules: null,
       busy: false,
       lastError: null,
       setMyStatus: async () => {},
@@ -259,4 +360,16 @@ export function useAssistantStatuses() {
     } satisfies Ctx;
   }
   return ctx;
+}
+
+export function formatBreakSeconds(total: number): string {
+  const n = Math.max(0, Math.floor(total || 0));
+  const h = Math.floor(n / 3600);
+  const m = Math.floor((n % 3600) / 60);
+  const s = n % 60;
+  if (h && m) return `${h}h ${m}m`;
+  if (h) return `${h}h`;
+  if (m && s) return `${m}m ${s}s`;
+  if (m) return `${m}m`;
+  return `${s}s`;
 }

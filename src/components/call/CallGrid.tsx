@@ -12,6 +12,15 @@ const SELF_FOCUS = "__self__";
 /** Focus value for the wall of every shared screen. */
 const SCREENS = "__screens__";
 
+function compareNames(a: string, b: string) {
+  return a.localeCompare(b, undefined, { sensitivity: "base" });
+}
+
+/** Only these roles receive anyone's shared screen. */
+function canWatchSharedScreens(role: string | undefined) {
+  return role === "admin" || role === "owner" || role === "manager";
+}
+
 /**
  * GROUP CALLS: a responsive grid of remote participant tiles plus the local
  * self-view. Any number of people may share their screens at once:
@@ -38,8 +47,18 @@ export function CallGrid({
    *  its bars over it. */
   onStageChange?: (onStage: boolean) => void;
 } = {}) {
-  const { groupPeers, localStream, camOff, sharing, call, muted, setGroupLayout } =
-    useCall();
+  const {
+    groupPeers,
+    localStream,
+    camOff,
+    sharing,
+    call,
+    muted,
+    setGroupLayout,
+    userRole,
+    selfName,
+  } = useCall();
+  const canWatchScreens = canWatchSharedScreens(userRole);
   const [focusId, setFocusId] = useState<string | null>(null);
   // The screen this viewer enlarged on purpose (clicked it, or pressed HD):
   // only that one is sent at full size. One that opened on the stage by
@@ -50,28 +69,51 @@ export function CallGrid({
     setEnlargedId(id);
   }, []);
 
-  // Shared screens first — in the grid and the filmstrip — so a share is
-  // never scrolled out of sight; otherwise the call's own order.
-  const ordered = useMemo(
-    () => [
-      ...groupPeers.filter((p) => p.sharing),
-      ...groupPeers.filter((p) => !p.sharing),
-    ],
-    [groupPeers],
-  );
+  // Alphabetical by the name on the tile. Assistants (and anyone else who
+  // is not an admin, owner, or manager) are not shown other people's
+  // screens at all — the call server already withholds the video, and
+  // dropping `sharing` here keeps the window from opening or chasing it.
+  const ordered = useMemo(() => {
+    const peers = canWatchScreens
+      ? groupPeers
+      : groupPeers.map((p) =>
+          // No screen picture and no "Sharing" stage for this viewer.
+          // The avatar stays so the person is still in the call.
+          p.sharing ? { ...p, sharing: false, hasVideo: false } : p,
+        );
+    return [...peers].sort((a, b) => compareNames(a.name, b.name));
+  }, [groupPeers, canWatchScreens]);
   const sharers = useMemo(() => ordered.filter((p) => p.sharing), [ordered]);
+  const slots = useMemo(() => {
+    const items: Array<
+      | { key: string; kind: "peer"; peer: GroupParticipant; sortName: string }
+      | { key: "self"; kind: "self"; sortName: string }
+    > = [
+      ...ordered.map((peer) => ({
+        key: peer.id,
+        kind: "peer" as const,
+        peer,
+        sortName: peer.name,
+      })),
+      { key: "self", kind: "self" as const, sortName: selfName.trim() || "You" },
+    ];
+    items.sort((a, b) => compareNames(a.sortName, b.sortName) || a.key.localeCompare(b.key));
+    return items;
+  }, [ordered, selfName]);
 
   // Open a share by itself only when screen sharing BEGINS (none was on).
   // With concurrent shares, a viewer who is watching one share — or chose
   // the grid — is not pulled away each time someone else starts.
+  // People who cannot watch screens never enter this view.
   const sharingSeen = useRef<Set<string>>(new Set());
   useEffect(() => {
+    if (!canWatchScreens) return;
     const now = new Set(sharers.map((p) => p.id));
     const hadAny = sharingSeen.current.size > 0;
     const started = [...now].find((id) => !sharingSeen.current.has(id));
     sharingSeen.current = now;
     if (started && !hadAny) setFocusId((current) => current ?? started);
-  }, [sharers]);
+  }, [sharers, canWatchScreens]);
 
   // Tiles scrolled out of view (a 40-person grid, the filmstrip, a big screen
   // wall) fetch no video at all. Unknown counts as visible, so nothing blinks
@@ -130,8 +172,15 @@ export function CallGrid({
   }, [focusId, enlargedId, hidden, paused, setGroupLayout]);
 
   // Views exist for shares: when the one on screen ends, move to another
-  // share that is still running, else back to the grid.
+  // share that is still running, else back to the grid. A missing picture
+  // must not do this — assistants never receive the video, so treating
+  // "no frames yet" as "this share ended" flipped the stage between the
+  // first two names forever.
   useEffect(() => {
+    if (!canWatchScreens) {
+      if (focusId) setFocusId(null);
+      return;
+    }
     if (!focusId) return;
     if (focusId === SCREENS) {
       if (sharers.length < 2) setFocusId(sharers[0]?.id ?? null);
@@ -142,10 +191,10 @@ export function CallGrid({
       return;
     }
     const peer = groupPeers.find((p) => p.id === focusId);
-    if (!peer || !peer.hasVideo || !peer.sharing) {
+    if (!peer || !peer.sharing) {
       setFocusId(sharers.find((p) => p.id !== focusId)?.id ?? null);
     }
-  }, [focusId, groupPeers, sharers, sharing]);
+  }, [focusId, groupPeers, sharers, sharing, canWatchScreens]);
 
   const focusedPeer =
     focusId && focusId !== SELF_FOCUS && focusId !== SCREENS
@@ -260,30 +309,33 @@ export function CallGrid({
         <div
           className={`absolute inset-x-0 bottom-[calc(max(1.5rem,env(safe-area-inset-bottom))+6.75rem)] z-10 flex h-[5.5rem] gap-2 overflow-x-auto px-3 pb-0.5 ${fade}`}
         >
-          {ordered.map((peer) => (
-            <div key={peer.id} className="h-full w-28 shrink-0">
-              <RemoteTile
-                peer={peer}
-                fitClass={remoteFit}
-                compact
-                paused={paused.has(peer.id)}
-                selected={peer.id === focusId}
-                onSelect={peer.sharing ? () => pick(peer.id) : undefined}
-                onVisibility={reportVisibility}
-              />
-            </div>
-          ))}
-          <div className="h-full w-28 shrink-0">
-            <SelfTile
-              stream={localStream}
-              camOff={camOff}
-              sharing={sharing}
-              video={Boolean(call?.video)}
-              muted={muted}
-              compact
-              selected={focusingSelf}
-            />
-          </div>
+          {slots.map((slot) =>
+            slot.kind === "self" ? (
+              <div key="self" className="h-full w-28 shrink-0">
+                <SelfTile
+                  stream={localStream}
+                  camOff={camOff}
+                  sharing={sharing}
+                  video={Boolean(call?.video)}
+                  muted={muted}
+                  compact
+                  selected={focusingSelf}
+                />
+              </div>
+            ) : (
+              <div key={slot.peer.id} className="h-full w-28 shrink-0">
+                <RemoteTile
+                  peer={slot.peer}
+                  fitClass={remoteFit}
+                  compact
+                  paused={paused.has(slot.peer.id)}
+                  selected={slot.peer.id === focusId}
+                  onSelect={slot.peer.sharing ? () => pick(slot.peer.id) : undefined}
+                  onVisibility={reportVisibility}
+                />
+              </div>
+            ),
+          )}
         </div>
       </div>
     );
@@ -309,23 +361,27 @@ export function CallGrid({
           gridAutoRows: dense ? "minmax(120px, 1fr)" : undefined,
         }}
       >
-        {ordered.map((peer) => (
-          <RemoteTile
-            key={peer.id}
-            peer={peer}
-            fitClass={remoteFit}
-            paused={paused.has(peer.id)}
-            onSelect={peer.sharing ? () => pick(peer.id) : undefined}
-            onVisibility={reportVisibility}
-          />
-        ))}
-        <SelfTile
-          stream={localStream}
-          camOff={camOff}
-          sharing={sharing}
-          video={Boolean(call?.video)}
-          muted={muted}
-        />
+        {slots.map((slot) =>
+          slot.kind === "self" ? (
+            <SelfTile
+              key="self"
+              stream={localStream}
+              camOff={camOff}
+              sharing={sharing}
+              video={Boolean(call?.video)}
+              muted={muted}
+            />
+          ) : (
+            <RemoteTile
+              key={slot.peer.id}
+              peer={slot.peer}
+              fitClass={remoteFit}
+              paused={paused.has(slot.peer.id)}
+              onSelect={slot.peer.sharing ? () => pick(slot.peer.id) : undefined}
+              onVisibility={reportVisibility}
+            />
+          ),
+        )}
       </div>
     </div>
   );

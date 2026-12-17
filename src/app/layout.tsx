@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans } from "next/font/google";
+import { Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { ErrorReporter } from "@/components/ErrorReporter";
@@ -7,10 +7,10 @@ import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
 import { TextEditContextMenu } from "@/components/TextEditContextMenu";
 import { serviceWorkerInitScript, themeInitScript } from "@/lib/theme";
 
-const plex = IBM_Plex_Sans({
+const inter = Inter({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
-  variable: "--font-plex",
+  variable: "--font-inter",
   display: "swap",
 });
 
@@ -37,8 +37,8 @@ export const viewport: Viewport = {
   // Android: shrink the layout viewport when the keyboard opens.
   interactiveWidget: "resizes-content",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f6f5f2" },
-    { media: "(prefers-color-scheme: dark)", color: "#16181d" },
+    { media: "(prefers-color-scheme: light)", color: "#14171f" },
+    { media: "(prefers-color-scheme: dark)", color: "#14171f" },
   ],
 };
 
@@ -46,14 +46,14 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={plex.variable} suppressHydrationWarning>
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
       <head>
         {/* Sets .dark before first paint so light mist cannot flash. */}
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body
         className="font-sans"
-        style={{ "--font-sans": "var(--font-plex)" } as React.CSSProperties}
+        style={{ "--font-sans": "var(--font-inter)" } as React.CSSProperties}
       >
         <script dangerouslySetInnerHTML={{ __html: serviceWorkerInitScript }} />
         <ErrorReporter />

@@ -1,7 +1,7 @@
 /**
- * Last CRM tab closed. Marks a pending clock close.
- * A refresh clears it. After a short grace the open sessions end
- * at this moment. Working / Break / Off Work is not changed.
+ * Last CRM tab closed. Older clients may still beacon here.
+ * note_my_clock_close only clears pending flags — never auto clock-out.
+ * Hours stay open until Office clock out / group Clocked out!.
  */
 export const dynamic = "force-dynamic";
 

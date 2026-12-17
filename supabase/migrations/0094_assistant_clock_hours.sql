@@ -4,8 +4,10 @@
 -- tools. Those functions are not replaced.
 --
 -- Working time is the union of clocked-in sessions, minus Break that
--- overlaps them. An open session runs until now. Going offline writes a
--- clock-out and does not change Working / Break / Off Work.
+-- overlaps them. A session that runs past midnight stays one block of
+-- hours on the Albanian day it started. An open session runs until now.
+-- Going offline writes a clock-out and does not change Working / Break /
+-- Off Work.
 
 create or replace function private.tirane_day(p_at timestamptz)
 returns date
@@ -170,7 +172,9 @@ $$;
 
 alter function private.merged_break_spans(uuid, timestamptz) owner to postgres;
 
--- Clocked-in time inside [p_from, p_to), with overlapping Break removed.
+-- Whole sessions that start in [p_from, p_to). A shift that crosses
+-- midnight is not split: all of it counts on the day it started.
+-- Overlapping Break is removed. The end may fall after p_to.
 create or replace function private.clock_work_seconds(
   p_user uuid,
   p_from timestamptz,
@@ -183,11 +187,9 @@ as $$
 declare
   c record;
   b record;
-  a0 timestamptz;
-  a1 timestamptz;
   v_secs numeric := 0;
   v_break numeric;
-  v_until timestamptz := least(p_to, now());
+  v_cap timestamptz := now();
   v_closed timestamptz := private.clock_closed_at(p_user);
 begin
   if p_to <= p_from then
@@ -201,23 +203,25 @@ begin
     where e.user_id = p_user
       and e.created_at > v_closed
   ) then
-    v_until := least(v_until, v_closed);
+    v_cap := least(v_cap, v_closed);
   end if;
   for c in
-    select * from private.merged_clock_spans(p_user, v_until)
+    select * from private.merged_clock_spans(p_user, v_cap)
   loop
-    a0 := greatest(c.started_at, p_from);
-    a1 := least(c.ended_at, p_to);
-    if a1 <= a0 then
+    if c.started_at < p_from or c.started_at >= p_to or c.ended_at <= c.started_at then
       continue;
     end if;
     v_break := 0;
     for b in
-      select * from private.merged_break_spans(p_user, v_until)
+      select * from private.merged_break_spans(p_user, v_cap)
     loop
-      v_break := v_break + private.overlap_seconds(a0, a1, b.started_at, b.ended_at);
+      v_break := v_break + private.overlap_seconds(
+        c.started_at, c.ended_at, b.started_at, b.ended_at
+      );
     end loop;
-    v_secs := v_secs + private.overlap_seconds(a0, a1, a0, a1) - v_break;
+    v_secs := v_secs + private.overlap_seconds(
+      c.started_at, c.ended_at, c.started_at, c.ended_at
+    ) - v_break;
   end loop;
   if v_secs < 0 then
     v_secs := 0;

@@ -42,9 +42,12 @@ function consequences(f: DeletionFootprint) {
 export function DeleteUserButton({
   userId,
   name,
+  variant = "button",
 }: {
   userId: string;
   name: string;
+  /** `button` matches Archive on Agents/Users cards; `link` for secondary actions. */
+  variant?: "button" | "link";
 }) {
   const { open, openModal, closeModal } = useModal();
   const [footprint, setFootprint] = useState<DeletionFootprint | null>(null);
@@ -80,7 +83,11 @@ export function DeleteUserButton({
       <button
         type="button"
         onClick={openModal}
-        className="font-medium text-red-600 hover:underline"
+        className={
+          variant === "link"
+            ? "font-medium text-red-600 hover:underline"
+            : "inline-flex h-8 items-center rounded-md border border-red-200 px-2.5 text-[13px] font-medium text-red-700 hover:bg-red-50 dark:border-red-900/50 dark:text-red-300 dark:hover:bg-red-950/40"
+        }
       >
         Delete
       </button>
@@ -93,7 +100,7 @@ export function DeleteUserButton({
         )}
 
         {!footprint && !loadError && (
-          <p className="py-4 text-sm text-muted">Checking what they own…</p>
+          <p className="py-4 text-sm text-desk-muted">Checking what they own…</p>
         )}
 
         {footprint?.blockedReason && (
@@ -113,14 +120,14 @@ export function DeleteUserButton({
             <input type="hidden" name="user_id" value={userId} />
 
             <div>
-              <p className="text-sm text-muted">
+              <p className="text-sm text-desk-muted">
                 Permanently deletes the login{" "}
-                <span className="font-mono text-[13px] text-ink">
+                <span className="font-mono text-[13px] text-desk-text">
                   {footprint.username}
                 </span>
                 . This can&rsquo;t be undone.
               </p>
-              <ul className="mt-2.5 space-y-1.5 text-[13px] text-ink-soft">
+              <ul className="mt-2.5 space-y-1.5 text-[13px] text-desk-text-soft">
                 {consequences(footprint).map((line) => (
                   <li key={line} className="flex gap-2">
                     <span aria-hidden className="text-red-600">
@@ -131,7 +138,7 @@ export function DeleteUserButton({
                 ))}
               </ul>
               {(footprint.reassigned > 0 || footprint.auditEntries > 0) && (
-                <p className="mt-2.5 text-[13px] text-muted">
+                <p className="mt-2.5 text-[13px] text-desk-muted">
                   Kept: shared channels and groups they set up
                   {footprint.reassigned > 0
                     ? ` (${footprint.reassigned} record${
@@ -146,8 +153,8 @@ export function DeleteUserButton({
                   .
                 </p>
               )}
-              <p className="mt-2.5 text-[13px] text-muted">
-                To keep their history readable, use Deactivate instead.
+              <p className="mt-2.5 text-[13px] text-desk-muted">
+                To keep their history readable, use Archive instead.
               </p>
             </div>
 
@@ -176,7 +183,7 @@ export function DeleteUserButton({
                 footprint.needsTypedConfirmation &&
                 typed.trim().toLowerCase() !== footprint.username.toLowerCase()
               }
-              className="h-10 w-full rounded-lg bg-red-600 text-[15px] font-semibold text-white transition-[filter] hover:brightness-110 active:brightness-95 disabled:opacity-40"
+              className="h-10 w-full rounded-lg bg-red-600 text-[15px] font-semibold text-desk-on-accent transition-[filter] hover:brightness-110 active:brightness-95 disabled:opacity-40"
             >
               Delete permanently
             </button>

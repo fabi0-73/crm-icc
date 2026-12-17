@@ -10,7 +10,7 @@ import {
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { ensureRealtimeAuth } from "@/lib/supabase/realtime";
-import { beatStatusTab, maybeBeaconClockClose } from "@/lib/assistant-offline";
+import { beatStatusTab, leaveStatusTab } from "@/lib/assistant-offline";
 import type { Role } from "@/lib/types";
 
 const PresenceContext = createContext<ReadonlySet<string>>(new Set());
@@ -154,25 +154,28 @@ export function PresenceProvider({
     // time spent minimized. If a pagehide looked like an unload but the
     // document survived (iOS), the channel is gone and we rejoin.
     // Working / Break / Off Work is only changed by the status buttons.
+    // touchClock clears a fresh pending close after a short app-switch.
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
+      touchClock();
       if (channel) void trackSelf();
       else void join();
     };
     const onOnline = () => {
+      touchClock();
       void trackSelf();
       scheduleRejoin();
     };
     const onFocus = () => {
+      touchClock();
       void trackSelf();
     };
 
-    // Closing the tab / quitting the Windows app: leave right away so
-    // others go offline without waiting for the socket timeout.
+    // Closing the tab / quitting the Windows app: leave presence right away
+    // so others go offline without waiting for the socket timeout.
     // iOS also fires pagehide when freezing the page into bfcache
     // (event.persisted). That is not an unload — keep the channel.
-    // Last tab only: mark the clock session to close. A refresh clears it.
-    // Working / Break / Off Work is not changed here.
+    // Clock stays open until a manual Clocked out! — never auto-out here.
     const onPageHide = (event: PageTransitionEvent) => {
       if (event.persisted) return;
       stopHeartbeat();
@@ -183,10 +186,11 @@ export function PresenceProvider({
       const ch = channel;
       channel = null;
       leaveChannel(ch);
-      maybeBeaconClockClose(tabId);
+      leaveStatusTab(tabId);
     };
 
     const onPageShow = () => {
+      touchClock();
       if (channel) void trackSelf();
       else void join();
     };
