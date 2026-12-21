@@ -281,8 +281,16 @@ export function AssistantStatusProvider({
         const args: { p_status: string; p_break_minutes?: number } = {
           p_status: status,
         };
-        if (status === "break" && breakMinutes != null) {
-          args.p_break_minutes = breakMinutes;
+        if (status === "break") {
+          // Short breaks must be 5 or 10 — reject stale clients sending 15/20.
+          if (breakMinutes != null && breakMinutes !== 5 && breakMinutes !== 10) {
+            setLastError("Pick a 5 or 10 minute break");
+            await refresh();
+            return;
+          }
+          if (breakMinutes != null) {
+            args.p_break_minutes = breakMinutes;
+          }
         }
         const { data, error } = await supabase.rpc("set_assistant_status", args);
         if (error) {

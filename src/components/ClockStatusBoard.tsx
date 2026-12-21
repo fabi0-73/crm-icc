@@ -570,6 +570,10 @@ export function ClockStatusBoard() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [openBreakUserId, setOpenBreakUserId] = useState("");
+  const [openBreakBusy, setOpenBreakBusy] = useState(false);
+  const [openBreakError, setOpenBreakError] = useState<string | null>(null);
+  const [openBreakOk, setOpenBreakOk] = useState<string | null>(null);
   const [worked, setWorked] = useState<Map<string, number>>(() => new Map());
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -897,6 +901,52 @@ export function ClockStatusBoard() {
     await load();
   }
 
+  const openBreakPeople = useMemo(() => {
+    return [...people]
+      .filter((p) => p.role === "assistant")
+      .sort((a, b) =>
+        publicDisplayName({
+          full_name: a.full_name,
+          public_name: a.public_name,
+        }).localeCompare(
+          publicDisplayName({
+            full_name: b.full_name,
+            public_name: b.public_name,
+          }),
+        ),
+      );
+  }, [people]);
+
+  async function openBreakToday() {
+    setOpenBreakError(null);
+    setOpenBreakOk(null);
+    if (!openBreakUserId) {
+      setOpenBreakError("Select an assistant first.");
+      return;
+    }
+    setOpenBreakBusy(true);
+    const { error: rpcError } = await supabase.rpc("open_assistant_break_today", {
+      p_user: openBreakUserId,
+    });
+    setOpenBreakBusy(false);
+    if (rpcError) {
+      setOpenBreakError(rpcError.message);
+      return;
+    }
+    const person = people.find((p) => p.user_id === openBreakUserId);
+    const label = person
+      ? publicDisplayName({
+          full_name: person.full_name,
+          public_name: person.public_name,
+        })
+      : "Assistant";
+    setOpenBreakOk(
+      `Break opened for ${label} today — they can tap Break now (peer / near-end / cooldown bypassed).`,
+    );
+    setOpenBreakUserId("");
+    await load();
+  }
+
   async function saveBulkWorkHours() {
     const hoursNum = Number(bulkHours);
     if (!Number.isInteger(hoursNum) || hoursNum < 4 || hoursNum > 16) {
@@ -1051,6 +1101,63 @@ export function ClockStatusBoard() {
             {resetError && !resetConfirmOpen && (
               <p className="text-[12px]" style={{ color: "#f87171" }}>
                 {resetError}
+              </p>
+            )}
+            <div
+              className="flex w-full flex-col gap-1.5 sm:flex-row sm:items-center md:w-auto"
+              style={{ maxWidth: "100%" }}
+            >
+              <label className="sr-only" htmlFor="clock-open-break-assistant">
+                Select assistant to open break today
+              </label>
+              <select
+                id="clock-open-break-assistant"
+                value={openBreakUserId}
+                onChange={(e) => {
+                  setOpenBreakUserId(e.target.value);
+                  setOpenBreakError(null);
+                  setOpenBreakOk(null);
+                }}
+                className={`h-11 min-w-0 flex-1 rounded-[9px] border px-3 text-[12px] font-semibold md:h-9 md:min-w-[14rem] ${focusRing()}`}
+                style={{
+                  borderColor: C.border,
+                  background: C.panel,
+                  color: C.text,
+                }}
+              >
+                <option value="">Open break — pick assistant</option>
+                {openBreakPeople.map((p) => (
+                  <option key={p.user_id} value={p.user_id}>
+                    {publicDisplayName({
+                      full_name: p.full_name,
+                      public_name: p.public_name,
+                    })}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!openBreakUserId || openBreakBusy}
+                onClick={() => void openBreakToday()}
+                className={`h-11 shrink-0 rounded-[9px] border px-3 text-[12px] font-semibold md:h-9 ${focusRing()}`}
+                style={{
+                  borderColor: C.teal,
+                  color: C.tealInk,
+                  background: C.teal,
+                  opacity: !openBreakUserId || openBreakBusy ? 0.5 : 1,
+                }}
+              >
+                {openBreakBusy ? "Opening…" : "Open break"}
+              </button>
+            </div>
+            {openBreakError && (
+              <p className="text-[12px]" style={{ color: "#f87171" }}>
+                {openBreakError}
+              </p>
+            )}
+            {openBreakOk && (
+              <p className="text-[12px]" style={{ color: C.working }}>
+                {openBreakOk}
               </p>
             )}
           </div>

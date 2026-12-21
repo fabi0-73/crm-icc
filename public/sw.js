@@ -12,7 +12,7 @@
  * after those fail do we serve offline.html.
  */
 
-const CACHE_VERSION = "icc-desk-pwa-v10";
+const CACHE_VERSION = "icc-desk-pwa-v11";
 const PRECACHE = [
   "/offline.html",
   "/icons/icon-192.png",

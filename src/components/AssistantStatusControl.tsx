@@ -16,11 +16,10 @@ const OPTIONS: { value: AssistantStatusValue; label: string }[] = [
   { value: "off_work", label: "Off Work" },
 ];
 
+/** Short breaks are 5 or 10 only — never 15/20. */
 const BREAK_CHOICES = [
   { mins: 5, label: "5 min" },
   { mins: 10, label: "10 min" },
-  { mins: 15, label: "15 min" },
-  { mins: 20, label: "20 min" },
 ] as const;
 
 /** Total break budget still available today (seconds), or null if unknown. */
@@ -152,7 +151,7 @@ function BreakRulesHint({ compact = false }: { compact?: boolean }) {
           : "30 min lunch ready — tap Break",
       );
     } else {
-      lines.push("Tap Break · choose 5, 10, 15, or 20 min");
+      lines.push("Tap Break · choose 5 or 10 min");
     }
   } else if (breakRules.main_status === "pending" && breakRules.shift_started_at) {
     lines.push(
@@ -204,10 +203,14 @@ export function AssistantStatusControl({ compact = false }: { compact?: boolean 
     breakRules?.main_status === "n_a" &&
     Boolean(breakRules.message?.toLowerCase().includes("clock in"));
   const needsShortChoice =
+    value !== "break" &&
     breakRules?.main_status !== "n_a" &&
-    breakRules?.break_kind === "short" &&
-    breakRules.can_break === true &&
-    value !== "break";
+    (breakRules?.break_kind === "short" ||
+      breakRules?.main_status === "taken" ||
+      breakRules?.main_status === "missed" ||
+      // If rules are mid-load, still force the 5/10 picker — never send bare "break".
+      breakRules == null ||
+      (breakRules.can_break === true && breakRules.break_kind !== "main"));
   const breakDisabled =
     busy ||
     managerNeedsClock ||
@@ -220,6 +223,7 @@ export function AssistantStatusControl({ compact = false }: { compact?: boolean 
 
   function shortDisabled(mins: number): boolean {
     if (busy) return true;
+    if (mins !== 5 && mins !== 10) return true;
     if (remain == null) return false;
     return remain < mins * 60;
   }
@@ -233,6 +237,7 @@ export function AssistantStatusControl({ compact = false }: { compact?: boolean 
   }
 
   async function pickMinutes(mins: number) {
+    if (mins !== 5 && mins !== 10) return;
     setPickerOpen(false);
     await setMyStatus("break", mins);
   }
@@ -242,7 +247,7 @@ export function AssistantStatusControl({ compact = false }: { compact?: boolean 
       title="How long is your break?"
       subtitle={
         remain == null
-          ? "Choose 5, 10, 15, or 20 minutes. After that time, leftover keeps counting until you tap Working."
+          ? "Choose 5 or 10 minutes. After that time, leftover keeps counting until you tap Working."
           : `${formatBreakSeconds(remain)} break left today. Options you can’t cover are disabled. After your chosen time, leftover keeps counting until you tap Working.`
       }
       open={pickerOpen}
@@ -336,8 +341,11 @@ export function AssistantStatusControl({ compact = false }: { compact?: boolean 
         <BreakLeftLine compact />
         <BreakRulesHint compact />
         {lastError && (
-          <span className="max-w-full truncate text-[10px] text-desk-danger-text" title={lastError}>
-            Couldn&apos;t save
+          <span
+            className="max-w-full text-[10px] leading-snug text-desk-danger-text"
+            title={lastError}
+          >
+            {lastError}
           </span>
         )}
         {picker}
