@@ -4,8 +4,14 @@ import { requireRole } from "@/lib/auth";
 import { hasAdminPowers } from "@/lib/roles";
 import { createServiceClient } from "@/lib/supabase/server";
 import { emailToUsername } from "@/lib/username";
+import {
+  canResetUserPassword,
+  canViewUserPassword,
+  listVaultFlags,
+} from "@/lib/password-vault";
 import { NewUserButton } from "@/components/NewUserButton";
 import { ResetPasswordButton } from "@/components/ResetPasswordButton";
+import { ShowPasswordButton } from "@/components/ShowPasswordButton";
 import { RenameUserButton } from "@/components/RenameUserButton";
 import { DeleteUserButton } from "@/components/DeleteUserButton";
 import { ArchiveUserButton } from "@/components/ArchiveUserButton";
@@ -14,6 +20,7 @@ import { ActionForm } from "@/components/ActionForm";
 import { finishAccountDeletion, reactivateUser } from "@/app/actions/admin";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Avatar } from "@/components/Avatar";
+import type { Role } from "@/lib/types";
 
 type WorkStatus = {
   user_id: string;
@@ -117,6 +124,18 @@ export default async function UsersPage({
       deletion_completed_at: string | null;
     }
   >;
+
+  // Flags only — never ciphertext — for Show password availability.
+  let vaultFlags = new Set<string>();
+  try {
+    vaultFlags = await listVaultFlags(
+      createServiceClient(),
+      all.map((u) => u.id),
+    );
+  } catch {
+    vaultFlags = new Set();
+  }
+
   const matched = q
     ? all.filter((u) => {
         const hay = [
@@ -284,28 +303,50 @@ export default async function UsersPage({
                     </span>
                     {work && <span className="tabular-nums">{work}</span>}
                   </div>
-                  {isAdmin &&
-                    u.id !== self.id &&
-                    !u.deletion_completed_at && (
+                  {u.id !== self.id &&
+                    !u.deletion_completed_at &&
+                    (isAdmin ||
+                      (u.role === "assistant" &&
+                        canViewUserPassword(self.role, u.role as Role))) && (
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
                         {!u.deletion_requested_at && (
                           <>
-                            <ResetPasswordButton
-                              userId={u.id}
-                              name={u.full_name}
-                            />
-                            <RenameUserButton
-                              userId={u.id}
-                              name={u.full_name}
-                            />
-                            <DeleteUserButton
-                              userId={u.id}
-                              name={u.full_name}
-                              variant="link"
-                            />
+                            {canViewUserPassword(
+                              self.role,
+                              u.role as Role,
+                            ) && (
+                              <ShowPasswordButton
+                                userId={u.id}
+                                name={u.full_name}
+                                hasVault={vaultFlags.has(u.id)}
+                              />
+                            )}
+                            {canResetUserPassword(
+                              self.role,
+                              u.role as Role,
+                            ) && (
+                              <ResetPasswordButton
+                                userId={u.id}
+                                name={u.full_name}
+                              />
+                            )}
+                            {isAdmin && (
+                              <>
+                                <RenameUserButton
+                                  userId={u.id}
+                                  name={u.full_name}
+                                />
+                                <DeleteUserButton
+                                  userId={u.id}
+                                  name={u.full_name}
+                                  variant="link"
+                                />
+                              </>
+                            )}
                           </>
                         )}
-                        {u.deletion_requested_at &&
+                        {isAdmin &&
+                          u.deletion_requested_at &&
                           !u.deletion_completed_at && (
                             <ActionForm action={reactivateUser}>
                               <input type="hidden" name="user_id" value={u.id} />
