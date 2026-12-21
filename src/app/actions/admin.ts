@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { requireRole } from "@/lib/auth";
 import { hasAdminPowers } from "@/lib/roles";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -12,6 +13,13 @@ import {
   USERNAME_HINT,
   usernameToEmail,
 } from "@/lib/username";
+import {
+  canResetUserPassword,
+  canViewUserPassword,
+  readDecryptedPassword,
+  storeEncryptedPassword,
+} from "@/lib/password-vault";
+import { isPasswordVaultConfigured } from "@/lib/password-crypto";
 import type { Role } from "@/lib/types";
 
 export type ActionState = {
@@ -19,6 +27,14 @@ export type ActionState = {
   success?: string;
   /** Shown exactly once after create/reset — never stored anywhere else. */
   credentials?: { username: string; password: string };
+};
+
+/** Reveal response — password is only returned after re-auth + ACL. */
+export type RevealPasswordState = {
+  error?: string;
+  password?: string;
+  /** Seconds the UI should keep the value visible. */
+  revealSeconds?: number;
 };
 
 /** What deleting an account would take with it. */
@@ -111,6 +127,12 @@ export async function createUserAccount(
     return { error: profileError.message };
   }
 
+  try {
+    await storeEncryptedPassword(service, userId, password);
+  } catch {
+    // Auth account exists; vault is best-effort. Admin can reset later.
+  }
+
   await service.from("audit_logs").insert({
     actor_id: actor.id,
     action: "user.created",
@@ -132,7 +154,8 @@ export async function resetUserPassword(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const { profile: actor } = await requireRole(["admin"]);
+  // Admins/owners reset broadly; managers may reset assistants only.
+  const { profile: actor } = await requireRole(["admin", "manager"]);
   const userId = String(formData.get("user_id") ?? "");
   if (!userId) return { error: "Missing user." };
   if (userId === actor.id) {
@@ -150,6 +173,16 @@ export async function resetUserPassword(
     return { error: friendlyAuthError((e as Error).message, "Server misconfigured.") };
   }
 
+  const { data: targetProfile } = await service
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .maybeSingle();
+  if (!targetProfile) return { error: "User not found." };
+  if (!canResetUserPassword(actor.role, targetProfile.role as Role)) {
+    return { error: "You cannot reset this person's password." };
+  }
+
   const { data: target, error: fetchError } =
     await service.auth.admin.getUserById(userId);
   if (fetchError || !target.user) return { error: "User not found." };
@@ -160,6 +193,12 @@ export async function resetUserPassword(
   });
   if (error) return { error: error.message };
 
+  try {
+    await storeEncryptedPassword(service, userId, password);
+  } catch {
+    // Login was reset; vault write failed — still return credentials once.
+  }
+
   await service.from("audit_logs").insert({
     actor_id: actor.id,
     action: "user.password_reset",
@@ -168,6 +207,7 @@ export async function resetUserPassword(
     metadata: {},
   });
 
+  revalidatePath("/admin/users");
   return {
     success: "New password set — the old one stopped working. Share it now:",
     credentials: {
@@ -175,6 +215,117 @@ export async function resetUserPassword(
       password,
     },
   };
+}
+
+const REVEAL_WINDOW_MS = 15 * 60 * 1000;
+const REVEAL_MAX_PER_WINDOW = 10;
+const REVEAL_SECONDS = 30;
+
+/**
+ * Decrypt and return a vaulted password after the viewer re-enters their
+ * own password. Never included in the Users list payload.
+ */
+export async function revealUserPassword(
+  _prev: RevealPasswordState,
+  formData: FormData,
+): Promise<RevealPasswordState> {
+  const { profile: actor } = await requireRole(["admin", "manager"]);
+  const userId = String(formData.get("user_id") ?? "");
+  const confirmPassword = String(formData.get("confirm_password") ?? "");
+
+  if (!userId) return { error: "Missing user." };
+  if (!confirmPassword) {
+    return { error: "Enter your own password to confirm." };
+  }
+  if (!isPasswordVaultConfigured()) {
+    return {
+      error:
+        "Password viewing is not configured on this server yet. Reset the password instead.",
+    };
+  }
+
+  let service;
+  try {
+    service = createServiceClient();
+  } catch (e) {
+    return {
+      error: friendlyAuthError((e as Error).message, "Server misconfigured."),
+    };
+  }
+
+  const { data: target } = await service
+    .from("profiles")
+    .select("id, role, full_name, is_active, deletion_completed_at")
+    .eq("id", userId)
+    .maybeSingle();
+  if (!target || target.deletion_completed_at) {
+    return { error: "User not found." };
+  }
+  if (!canViewUserPassword(actor.role, target.role as Role)) {
+    return { error: "You cannot view this person's password." };
+  }
+
+  // Rate limit: count recent reveal *attempts* for this actor (no passwords).
+  const since = new Date(Date.now() - REVEAL_WINDOW_MS).toISOString();
+  const { count } = await service
+    .from("password_reveal_events")
+    .select("*", { count: "exact", head: true })
+    .eq("actor_id", actor.id)
+    .gte("created_at", since);
+  if ((count ?? 0) >= REVEAL_MAX_PER_WINDOW) {
+    return {
+      error: "Too many password reveals. Wait a few minutes and try again.",
+    };
+  }
+
+  // Count this attempt before re-auth so wrong passwords still rate-limit.
+  await service.from("password_reveal_events").insert({
+    actor_id: actor.id,
+  });
+
+  // Re-auth the viewer without touching their cookie session.
+  const { data: actorAuth } = await service.auth.admin.getUserById(actor.id);
+  const actorEmail = actorAuth.user?.email;
+  if (!actorEmail) return { error: "Could not verify your account." };
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anon) return { error: "Server misconfigured." };
+  const verifier = createSupabaseClient(url, anon, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const { error: authError } = await verifier.auth.signInWithPassword({
+    email: actorEmail,
+    password: confirmPassword,
+  });
+  if (authError) {
+    return { error: "Wrong password. Try again." };
+  }
+  await verifier.auth.signOut();
+
+  let plaintext: string | null;
+  try {
+    plaintext = await readDecryptedPassword(service, userId);
+  } catch {
+    return { error: "Could not read the stored password. Reset it instead." };
+  }
+  if (!plaintext) {
+    return {
+      error:
+        "No recoverable password is stored for this account yet. Use Reset password once — after that, Show password will work.",
+    };
+  }
+
+  // Audit only successful reveals (never log the password itself).
+  await service.from("audit_logs").insert({
+    actor_id: actor.id,
+    action: "user.password_revealed",
+    target_type: "profile",
+    target_id: userId,
+    metadata: {},
+  });
+
+  return { password: plaintext, revealSeconds: REVEAL_SECONDS };
 }
 
 export async function deactivateUser(

@@ -3,8 +3,14 @@ import { requireRole } from "@/lib/auth";
 import { hasAdminPowers } from "@/lib/roles";
 import { createServiceClient } from "@/lib/supabase/server";
 import { emailToUsername } from "@/lib/username";
+import {
+  canResetUserPassword,
+  canViewUserPassword,
+  listVaultFlags,
+} from "@/lib/password-vault";
 import { NewUserButton } from "@/components/NewUserButton";
 import { ResetPasswordButton } from "@/components/ResetPasswordButton";
+import { ShowPasswordButton } from "@/components/ShowPasswordButton";
 import { RenameUserButton } from "@/components/RenameUserButton";
 import { DeleteUserButton } from "@/components/DeleteUserButton";
 import { ActionForm } from "@/components/ActionForm";
@@ -15,6 +21,7 @@ import {
 } from "@/app/actions/admin";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/Table";
+import type { Role } from "@/lib/types";
 
 type WorkStatus = {
   user_id: string;
@@ -72,7 +79,7 @@ export default async function UsersPage({
   searchParams: Promise<{ status?: string }>;
 }) {
   // Managers reach this page to create assistants, and may delete
-  // assistants (and only assistants). Everything else is admin-only.
+  // assistants (and only assistants). Password show/reset follows ACL.
   const { supabase, profile: self } = await requireRole(["admin", "manager"]);
   const isAdmin = hasAdminPowers(self.role);
   const requested = (await searchParams).status;
@@ -105,6 +112,17 @@ export default async function UsersPage({
       deletion_completed_at: string | null;
     }
   >;
+
+  // Flags only — never ciphertext — for Show password availability.
+  let vaultFlags = new Set<string>();
+  try {
+    vaultFlags = await listVaultFlags(
+      createServiceClient(),
+      all.map((u) => u.id),
+    );
+  } catch {
+    vaultFlags = new Set();
+  }
   const counts: Record<StatusFilter, number> = {
     active: all.filter((u) => u.is_active).length,
     inactive: all.filter((u) => !u.is_active).length,
@@ -195,14 +213,23 @@ export default async function UsersPage({
               </Td>
               <Td>
                 {isAdmin ? (
-                  <div className="flex items-center gap-4">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     {u.deletion_completed_at ? (
                       <span className="text-muted">Login removed</span>
                     ) : u.id === self.id ? (
                       <span className="text-muted">You</span>
                     ) : (
                       <>
-                        <ResetPasswordButton userId={u.id} name={u.full_name} />
+                        {canViewUserPassword(self.role, u.role as Role) && (
+                          <ShowPasswordButton
+                            userId={u.id}
+                            name={u.full_name}
+                            hasVault={vaultFlags.has(u.id)}
+                          />
+                        )}
+                        {canResetUserPassword(self.role, u.role as Role) && (
+                          <ResetPasswordButton userId={u.id} name={u.full_name} />
+                        )}
                         <RenameUserButton userId={u.id} name={u.full_name} />
                       </>
                     )}
@@ -265,11 +292,16 @@ export default async function UsersPage({
                 ) : u.role === "assistant" &&
                   u.id !== self.id &&
                   !u.deletion_requested_at ? (
-                  // Managers get exactly one control: removing an assistant.
-                  // The server re-checks this — the UI only decides what to
-                  // show. A deletion the person started is finished by an admin
-                  // and keeps their messages.
-                  <DeleteUserButton userId={u.id} name={u.full_name} />
+                  // Managers: show/reset assistant passwords + delete.
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <ShowPasswordButton
+                      userId={u.id}
+                      name={u.full_name}
+                      hasVault={vaultFlags.has(u.id)}
+                    />
+                    <ResetPasswordButton userId={u.id} name={u.full_name} />
+                    <DeleteUserButton userId={u.id} name={u.full_name} />
+                  </div>
                 ) : u.deletion_requested_at && !u.deletion_completed_at ? (
                   <span className="text-muted">Waiting for an admin</span>
                 ) : (

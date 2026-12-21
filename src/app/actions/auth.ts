@@ -88,7 +88,21 @@ export async function updatePassword(
   }
 
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   const { error } = await supabase.auth.updateUser({ password });
   if (error) return { error: error.message };
+
+  // Keep the recoverable vault in sync when someone changes their own login.
+  if (user) {
+    try {
+      const { createServiceClient } = await import("@/lib/supabase/server");
+      const { storeEncryptedPassword } = await import("@/lib/password-vault");
+      await storeEncryptedPassword(createServiceClient(), user.id, password);
+    } catch {
+      // Auth password already changed; vault is best-effort.
+    }
+  }
   return { success: "Password changed. Use it the next time you sign in." };
 }
