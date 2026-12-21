@@ -74,10 +74,11 @@ export function ShowPasswordButton({
         {!hasVault ? (
           <div className="space-y-3">
             <p className="text-sm text-muted">
-              No recoverable password is stored for this account yet. Supabase
-              Auth cannot return existing passwords. Use{" "}
-              <span className="font-medium text-ink">Reset password</span> once
-              — after that, Show password will work for new passwords.
+              No recoverable password is stored yet (this account predates the
+              vault). It will be saved automatically the next time they sign
+              in — or use{" "}
+              <span className="font-medium text-ink">Reset password</span> now
+              if you need it sooner.
             </p>
             <Button type="button" onClick={finish} className="w-full">
               Close

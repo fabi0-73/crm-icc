@@ -56,6 +56,16 @@ export async function signIn(
       await supabase.auth.signOut({ scope: "local" });
       return { error: DEACTIVATED };
     }
+
+    // Seed / refresh the recoverable vault with the password that just
+    // worked — covers accounts created before the vault existed.
+    try {
+      const { createServiceClient } = await import("@/lib/supabase/server");
+      const { storeEncryptedPassword } = await import("@/lib/password-vault");
+      await storeEncryptedPassword(createServiceClient(), user.id, password);
+    } catch {
+      // Login already succeeded; vault is best-effort.
+    }
   }
 
   const h = await headers();

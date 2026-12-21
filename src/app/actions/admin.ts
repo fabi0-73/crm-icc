@@ -312,7 +312,7 @@ export async function revealUserPassword(
   if (!plaintext) {
     return {
       error:
-        "No recoverable password is stored for this account yet. Use Reset password once — after that, Show password will work.",
+        "No recoverable password yet. It will be saved the next time they sign in, or use Reset password now.",
     };
   }
 
