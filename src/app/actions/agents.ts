@@ -12,6 +12,7 @@ import {
 } from "@/lib/username";
 import type { ActionState } from "@/app/actions/admin";
 import { historyFromPreset } from "@/lib/history-presets";
+import { storeEncryptedPassword } from "@/lib/password-vault";
 import type { HistoryPreset } from "@/lib/types";
 
 export async function createAgent(
@@ -86,6 +87,12 @@ export async function createAgent(
     await service.from("profiles").delete().eq("id", userId);
     await service.auth.admin.deleteUser(userId);
     return { error: rpcError.message };
+  }
+
+  try {
+    await storeEncryptedPassword(service, userId, password);
+  } catch {
+    // Auth account exists; vault is best-effort.
   }
 
   // Extra audit from service path for the auth account itself.
