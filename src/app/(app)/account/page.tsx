@@ -2,7 +2,6 @@ import Link from "next/link";
 import { ChevronLeft, LogOut } from "lucide-react";
 import { DeleteOwnAccount } from "@/components/DeleteOwnAccount";
 import { requireProfile } from "@/lib/auth";
-import { signOut } from "@/app/actions/auth";
 import { emailToUsername } from "@/lib/username";
 import { ChangePasswordForm } from "@/components/PasswordForms";
 import { DisplayNameForm } from "@/components/DisplayNameForm";
@@ -13,6 +12,7 @@ import { AssistantStatusControl } from "@/components/AssistantStatusControl";
 import { AssistantStatusBoard } from "@/components/AssistantStatusBoard";
 import { publicDisplayName } from "@/lib/display-name";
 import { InstalledAppVersion } from "@/components/account/InstalledAppVersion";
+import { SignOutButton } from "@/components/SignOutButton";
 
 /** Every role reaches this page — it is the only sign-out and
  *  password-change surface an agent has. */
@@ -132,19 +132,14 @@ export default async function AccountPage() {
           <span className="text-muted"> · International Consulting Center (ICC)</span>
         </p>
 
-        <form action={signOut}>
-          <button
-            type="submit"
-            className="flex w-full items-center gap-3 rounded-2xl border border-line bg-paper px-4 py-3.5 text-left shadow-xs active:bg-mist"
-          >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600 dark:bg-red-950/50 dark:text-red-400">
-              <LogOut className="size-[18px]" />
-            </span>
-            <span className="text-[15px] font-medium text-red-600 dark:text-red-400">
-              Sign out
-            </span>
-          </button>
-        </form>
+        <SignOutButton className="flex w-full items-center gap-3 rounded-2xl border border-line bg-paper px-4 py-3.5 text-left shadow-xs active:bg-mist disabled:opacity-50">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600 dark:bg-red-950/50 dark:text-red-400">
+            <LogOut className="size-[18px]" />
+          </span>
+          <span className="text-[15px] font-medium text-red-600 dark:text-red-400">
+            Sign out
+          </span>
+        </SignOutButton>
       </div>
     </div>
   );

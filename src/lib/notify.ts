@@ -27,9 +27,43 @@ type IccAndroidNotify = {
   showNotification?: (title: string, body: string, tag: string) => void;
 };
 
+type IccDesktopNotify = {
+  getVersion?: () => Promise<string> | string;
+  notify?: (payload: {
+    title: string;
+    body?: string;
+    tag?: string;
+    url?: string;
+  }) => void;
+  dismissNotification?: (tag: string) => void;
+};
+
 function androidNotify(): IccAndroidNotify | null {
   if (typeof window === "undefined") return null;
   return (window as Window & { iccAndroid?: IccAndroidNotify }).iccAndroid || null;
+}
+
+function desktopNotify(): IccDesktopNotify | null {
+  if (typeof window === "undefined") return null;
+  return (window as Window & { iccDesktop?: IccDesktopNotify }).iccDesktop || null;
+}
+
+/**
+ * True inside the ICC Desk Electron shell. The preload bridge is the
+ * reliable signal; the query param and saved version cover the first paint
+ * before the bridge is read.
+ */
+export function isDesktopShell(): boolean {
+  try {
+    const bridge = desktopNotify();
+    if (bridge?.notify || bridge?.getVersion) return true;
+    if (typeof window === "undefined") return false;
+    if (new URLSearchParams(window.location.search).has("iccDesktop")) return true;
+    if (window.localStorage.getItem("icc.desktop.shellVersion")) return true;
+  } catch {
+    /* ignore */
+  }
+  return false;
 }
 
 /** True inside the ICC Desk Capacitor Android shell (native local notifications). */
@@ -184,6 +218,33 @@ export function notify(opts: NotifyOptions): void {
       return;
     }
 
+    // The Windows shell keeps running when the window is hidden. Web Push
+    // never registers there, so the toast has to come from the Electron
+    // process or a minimized/closed window stays silent.
+    if (isDesktopShell()) {
+      const bridge = desktopNotify();
+      if (bridge?.notify) {
+        try {
+          const origin =
+            typeof window !== "undefined" ? window.location.origin : "";
+          const url = opts.url
+            ? opts.url.startsWith("http")
+              ? opts.url
+              : `${origin}${opts.url.startsWith("/") ? "" : "/"}${opts.url}`
+            : `${origin}/rooms`;
+          bridge.notify({
+            title: opts.title,
+            body: opts.body || "",
+            tag: opts.tag || "icc",
+            url,
+          });
+          return;
+        } catch {
+          /* fall through to the Web Notification path */
+        }
+      }
+    }
+
     if (!notificationsSupported() || Notification.permission !== "granted") return;
     void opts.force;
 
@@ -246,13 +307,25 @@ export function notify(opts: NotifyOptions): void {
 
 export async function dismissNotifications(tag: string): Promise<void> {
   try {
+    desktopNotify()?.dismissNotification?.(tag);
+  } catch {
+    /* best-effort */
+  }
+  try {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
       return;
     }
     const reg = await navigator.serviceWorker.getRegistration("/");
     if (!reg) return;
-    const open = await reg.getNotifications({ tag });
-    open.forEach((n) => n.close());
+    // Exact tag, plus call-{id} / missed-{id} when callers pass "call".
+    const open = await reg.getNotifications();
+    open
+      .filter(
+        (n) =>
+          n.tag === tag ||
+          (tag.length > 0 && typeof n.tag === "string" && n.tag.startsWith(`${tag}-`)),
+      )
+      .forEach((n) => n.close());
   } catch {
     /* best-effort */
   }

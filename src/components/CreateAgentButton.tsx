@@ -40,7 +40,24 @@ export function CreateAgentButton() {
       <Button size="sm" type="button" onClick={start}>
         New agent
       </Button>
-      <Modal title="Create agent" open={open} onClose={finish}>
+      <Modal
+        title="Create agent"
+        open={open}
+        onClose={finish}
+        size="md"
+        footer={
+          result?.credentials ? undefined : (
+            <>
+              <Button type="button" variant="outline" size="popup" onClick={finish}>
+                Cancel
+              </Button>
+              <Button type="submit" form="create-agent-form" size="popup">
+                Create agent
+              </Button>
+            </>
+          )
+        }
+      >
         {result?.credentials ? (
           <CredentialsPanel
             message={result.success}
@@ -49,6 +66,7 @@ export function CreateAgentButton() {
           />
         ) : (
           <ActionForm
+            id="create-agent-form"
             action={createAgent}
             className="space-y-4"
             onResult={setResult}
@@ -86,7 +104,7 @@ export function CreateAgentButton() {
                 spellCheck={false}
                 placeholder="e.g. marco.b"
               />
-              <p className="mt-1 text-xs text-muted">{USERNAME_HINT}</p>
+              <p className="mt-1 text-xs text-desk-muted">{USERNAME_HINT}</p>
             </div>
             <div>
               <Label htmlFor="agent-password">Password</Label>
@@ -101,9 +119,6 @@ export function CreateAgentButton() {
                 placeholder="Leave empty to auto-generate"
               />
             </div>
-            <Button type="submit" className="w-full">
-              Create agent
-            </Button>
           </ActionForm>
         )}
       </Modal>

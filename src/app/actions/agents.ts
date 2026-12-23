@@ -10,6 +10,7 @@ import {
   USERNAME_HINT,
   usernameToEmail,
 } from "@/lib/username";
+import { storeEncryptedPassword } from "@/lib/password-vault";
 import type { ActionState } from "@/app/actions/admin";
 import { historyFromPreset } from "@/lib/history-presets";
 import type { HistoryPreset } from "@/lib/types";
@@ -88,6 +89,12 @@ export async function createAgent(
     return { error: rpcError.message };
   }
 
+  try {
+    await storeEncryptedPassword(service, userId, password);
+  } catch {
+    // Auth account exists; vault is best-effort.
+  }
+
   // Extra audit from service path for the auth account itself.
   await service.from("audit_logs").insert({
     actor_id: actor.id,
@@ -138,9 +145,28 @@ export async function archiveAgent(
     ban_duration: "876000h",
   });
 
-  // Close the assignments too, otherwise the agent keeps showing as
-  // staffed and the assistants keep the workspace in their sidebar with
-  // no hint that it is closed.
+  // Archived agent accounts must not keep receiving Web Push.
+  await service.from("push_subscriptions").delete().eq("user_id", agent.user_id);
+
+  const { data: room } = await service
+    .from("rooms")
+    .select("id")
+    .eq("agent_id", agentId)
+    .eq("type", "agent_workspace")
+    .maybeSingle();
+
+  // Close assignments and drop those people from the workspace chat.
+  // Leaving memberships behind made Swap show "none" while the group
+  // still listed them (seen after archive → restore).
+  const { data: activeAssignments } = await service
+    .from("assignments")
+    .select("assistant_id")
+    .eq("agent_id", agentId)
+    .is("removed_at", null);
+  const removeUserIds = (activeAssignments ?? []).map(
+    (row: { assistant_id: string }) => row.assistant_id,
+  );
+
   await service
     .from("assignments")
     .update({
@@ -151,12 +177,13 @@ export async function archiveAgent(
     .eq("agent_id", agentId)
     .is("removed_at", null);
 
-  const { data: room } = await service
-    .from("rooms")
-    .select("id")
-    .eq("agent_id", agentId)
-    .eq("type", "agent_workspace")
-    .maybeSingle();
+  if (room && removeUserIds.length > 0) {
+    await service
+      .from("room_members")
+      .delete()
+      .eq("room_id", room.id)
+      .in("user_id", removeUserIds);
+  }
 
   if (room) {
     await service.from("messages").insert({
@@ -178,7 +205,74 @@ export async function archiveAgent(
 
   revalidatePath("/agents");
   revalidatePath(`/agents/${agentId}`);
-  return { success: "Agent archived." };
+  revalidatePath("/rooms", "layout");
+  return { success: "Agent archived. The chat leaves the manager sidebar until this agent is active again." };
+}
+
+/** Restore an archived agent. The workspace chat returns with its history. */
+export async function unarchiveAgent(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const { profile: actor } = await requireRole(["admin"]);
+  const agentId = String(formData.get("agent_id") ?? "");
+  if (!agentId) return { error: "Missing agent." };
+
+  const service = createServiceClient();
+  const { data: agent, error: fetchError } = await service
+    .from("agents")
+    .select("id, user_id, display_name, status")
+    .eq("id", agentId)
+    .single();
+
+  if (fetchError || !agent) return { error: "Agent not found." };
+  if (agent.status !== "archived") return { error: "That agent is not archived." };
+
+  const { error } = await service
+    .from("agents")
+    .update({ status: "active" })
+    .eq("id", agentId);
+  if (error) return { error: error.message };
+
+  await service.from("profiles").update({ is_active: true }).eq("id", agent.user_id);
+  const { error: unbanError } = await service.auth.admin.updateUserById(agent.user_id, {
+    ban_duration: "none",
+  });
+  if (unbanError) {
+    await service.from("agents").update({ status: "archived" }).eq("id", agentId);
+    await service.from("profiles").update({ is_active: false }).eq("id", agent.user_id);
+    return { error: `Could not restore: ${unbanError.message}` };
+  }
+
+  const { data: room } = await service
+    .from("rooms")
+    .select("id")
+    .eq("agent_id", agentId)
+    .eq("type", "agent_workspace")
+    .maybeSingle();
+
+  if (room) {
+    await service.from("messages").insert({
+      room_id: room.id,
+      sender_id: null,
+      kind: "system",
+      body: `${agent.display_name} was restored`,
+      metadata: { event: "agent_restored" },
+    });
+  }
+
+  await service.from("audit_logs").insert({
+    actor_id: actor.id,
+    action: "agent.restored",
+    target_type: "agent",
+    target_id: agentId,
+    metadata: { display_name: agent.display_name },
+  });
+
+  revalidatePath("/agents");
+  revalidatePath(`/agents/${agentId}`);
+  revalidatePath("/rooms", "layout");
+  return { success: "Agent restored. The chat is back, with its history." };
 }
 
 /**

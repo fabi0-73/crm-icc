@@ -38,7 +38,7 @@ import {
   loadMutes,
 } from "@/lib/mutes";
 import { publicDisplayName } from "@/lib/display-name";
-import { isCapacitorAndroid, notify } from "@/lib/notify";
+import { isCapacitorAndroid, isDesktopShell, notify } from "@/lib/notify";
 import { setTabBadge } from "@/lib/tab-badge";
 import type { MyRoom } from "@/lib/types";
 
@@ -293,6 +293,11 @@ export function RoomsProvider({
           // Someone else's message that you are not currently reading:
           // another room, or this room while the tab is hidden/unfocused.
           // System notices ("X joined") stay silent.
+          // Admins/owners can realtime-see rooms they are not in — never
+          // chime or toast those (membership list is the gate).
+          const inMyRooms = roomsRef.current.some(
+            (r) => r.room_id === msg.room_id,
+          );
           const notLooking =
             msg.room_id !== activeRef.current ||
             document.visibilityState !== "visible" ||
@@ -304,7 +309,12 @@ export function RoomsProvider({
             !areMutesLoaded() ||
             isRoomMuted(msg.room_id) ||
             Boolean(msg.sender_id && isUserMuted(msg.sender_id));
-          if (msg.kind !== "system" && notLooking && !muted) {
+          if (
+            inMyRooms &&
+            msg.kind !== "system" &&
+            notLooking &&
+            !muted
+          ) {
             const prefs = readNotifyPrefs();
             const mentions = (msg.metadata as { mentions?: string[] } | null)
               ?.mentions;
@@ -325,12 +335,13 @@ export function RoomsProvider({
               // OS toast while the app is open (other room / unfocused). On iOS,
               // lock-screen alerts come from Web Push; in-use alerts must also
               // go through the service worker (see notify()). Capacitor Android
-              // has no Web Push — native local notifications must fire even
-              // when the WebView is backgrounded (visibility hidden) as long as
-              // JS is still running. Fully killed apps still need FCM later.
+              // and the Windows shell have no Web Push — local notifications
+              // must fire even when the window is hidden, as long as the
+              // process is still running.
               if (
                 document.visibilityState === "visible" ||
-                isCapacitorAndroid()
+                isCapacitorAndroid() ||
+                isDesktopShell()
               ) {
                 void (async () => {
                   const isDm = room?.type === "dm";

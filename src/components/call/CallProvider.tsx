@@ -189,6 +189,8 @@ export type GroupParticipant = {
 type CallContextValue = {
   /** The signed-in user's id, so call tiles can show their own photo. */
   selfId: string;
+  /** The signed-in user's display name, for alphabetical call layout. */
+  selfName: string;
   phase: CallPhase;
   call: ActiveCall | null;
   incoming: IncomingCall | null;
@@ -1242,7 +1244,7 @@ export function CallProvider({
         notify({
           title: "Incoming group call",
           body: `${p.fromName ?? "Someone"} started a call${p.roomName ? ` in ${p.roomName}` : ""}`,
-          tag: "call",
+          tag: `call-${row.call_id}`,
           url: "/rooms/" + row.room_id,
           force: true,
         });
@@ -1360,7 +1362,7 @@ export function CallProvider({
         notify({
           title: "Incoming call",
           body: `${p.fromName ?? "Someone"} is calling`,
-          tag: "call",
+          tag: `call-${row.call_id}`,
           url: "/rooms/" + row.room_id,
           force: true,
         });
@@ -2795,7 +2797,7 @@ export function CallProvider({
       notify({
         title: "Call approval needed",
         body: `${req.agentName} wants to call ${req.assistantName}`,
-        tag: "call",
+        tag: `call-approval-${req.id}`,
         url: "/rooms/" + req.roomId,
         force: true,
       });
@@ -2950,6 +2952,7 @@ export function CallProvider({
   const value = useMemo<CallContextValue>(
     () => ({
       selfId: userId,
+      selfName: userName,
       phase,
       call,
       incoming,
@@ -3001,6 +3004,7 @@ export function CallProvider({
     }),
     [
       userId,
+      userName,
       phase,
       call,
       incoming,

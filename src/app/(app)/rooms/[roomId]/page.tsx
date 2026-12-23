@@ -37,6 +37,13 @@ export default async function RoomPage({
 
   if (!room) notFound();
 
+  if (room.type === "agent_workspace") {
+    const { data: hidden } = await supabase.rpc("room_hidden_from_me", {
+      p_room: roomId,
+    });
+    if (hidden) notFound();
+  }
+
   // Agents live in their workspace; they may also open a DM they belong
   // to (membership is enforced below, so a non-member agent still 404s).
   // Group rooms stay off-limits to agents.

@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
-import { publicDisplayName } from "@/lib/display-name";
+import { matchesName, publicDisplayName } from "@/lib/display-name";
+import { Input } from "@/components/uikit/input";
 import { createClient } from "@/lib/supabase/client";
 import { useCall } from "@/components/call/CallProvider";
 
@@ -25,6 +26,7 @@ export function ScreenshareRoster({ onClose }: { onClose: () => void }) {
   const { call, groupPeers } = useCall();
   const supabase = useMemo(() => createClient(), []);
   const [members, setMembers] = useState<Member[] | null>(null);
+  const [query, setQuery] = useState("");
 
   const roomId = call?.roomId;
 
@@ -57,8 +59,14 @@ export function ScreenshareRoster({ onClose }: { onClose: () => void }) {
   }, [roomId, supabase]);
 
   const peers = new Map(groupPeers.map((p) => [p.id, p]));
-  const present = (members ?? []).filter((m) => peers.get(m.id)?.sharing);
-  const missing = (members ?? []).filter((m) => !peers.get(m.id)?.sharing);
+  const byName = (a: Member, b: Member) =>
+    publicDisplayName(a).localeCompare(publicDisplayName(b), undefined, {
+      sensitivity: "base",
+    });
+  const named = (members ?? []).filter((m) => matchesName(m, query));
+  const present = named.filter((m) => peers.get(m.id)?.sharing).sort(byName);
+  const missing = named.filter((m) => !peers.get(m.id)?.sharing).sort(byName);
+  const searching = query.trim().length > 0;
 
   return (
     <div className="absolute inset-y-0 right-0 z-20 flex w-full max-w-sm flex-col border-l border-white/10 bg-ink-soft/95 backdrop-blur">
@@ -76,6 +84,17 @@ export function ScreenshareRoster({ onClose }: { onClose: () => void }) {
         </button>
       </div>
 
+      <div className="border-b border-white/10 px-4 py-2">
+        <Input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search who is sharing"
+          aria-label="Search who is sharing"
+          className="h-9 border-white/15 bg-white/10 text-[14px] text-white placeholder:text-white/40"
+        />
+      </div>
+
       <div className="flex-1 overflow-y-auto p-2">
         {members === null ? (
           <p className="px-2 py-4 text-center text-[13px] text-white/50">Loading…</p>
@@ -85,7 +104,11 @@ export function ScreenshareRoster({ onClose }: { onClose: () => void }) {
               {present.map((m) => (
                 <Row key={m.id} member={m} />
               ))}
-              {present.length === 0 && <Empty>Nobody is sharing yet.</Empty>}
+              {present.length === 0 && (
+                <Empty>
+                  {searching ? "No one sharing matches that name." : "Nobody is sharing yet."}
+                </Empty>
+              )}
             </Section>
             <Section title={`Missing (${missing.length})`} tone="out">
               {missing.map((m) => (
@@ -95,7 +118,11 @@ export function ScreenshareRoster({ onClose }: { onClose: () => void }) {
                   note={peers.has(m.id) ? "In the call, screen not shared" : undefined}
                 />
               ))}
-              {missing.length === 0 && <Empty>Everyone is in.</Empty>}
+              {missing.length === 0 && (
+                <Empty>
+                  {searching ? "No one missing matches that name." : "Everyone is in."}
+                </Empty>
+              )}
             </Section>
           </>
         )}

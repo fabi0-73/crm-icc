@@ -43,7 +43,24 @@ export function NewUserButton({ actorRole = "admin" }: { actorRole?: Role }) {
       <Button size="sm" type="button" onClick={start}>
         New user
       </Button>
-      <Modal title="New user" open={open} onClose={finish}>
+      <Modal
+        title="New user"
+        open={open}
+        onClose={finish}
+        size="md"
+        footer={
+          result?.credentials ? undefined : (
+            <>
+              <Button type="button" variant="outline" size="popup" onClick={finish}>
+                Cancel
+              </Button>
+              <Button type="submit" form="new-user-form" size="popup">
+                Create user
+              </Button>
+            </>
+          )
+        }
+      >
         {result?.credentials ? (
           <CredentialsPanel
             message={result.success}
@@ -52,6 +69,7 @@ export function NewUserButton({ actorRole = "admin" }: { actorRole?: Role }) {
           />
         ) : (
           <ActionForm
+            id="new-user-form"
             action={createUserAccount}
             className="space-y-4"
             onResult={setResult}
@@ -79,7 +97,7 @@ export function NewUserButton({ actorRole = "admin" }: { actorRole?: Role }) {
                 spellCheck={false}
                 placeholder="e.g. anna.k"
               />
-              <p className="mt-1 text-xs text-muted">{USERNAME_HINT}</p>
+              <p className="mt-1 text-xs text-desk-muted">{USERNAME_HINT}</p>
             </div>
             <div>
               <Label htmlFor="new-user-password">Password</Label>
@@ -110,7 +128,7 @@ export function NewUserButton({ actorRole = "admin" }: { actorRole?: Role }) {
                   <option value="leader">Leader</option>
                   <option value="owner">Owner</option>
                 </Select>
-                <p className="mt-1 text-xs text-muted">
+                <p className="mt-1 text-xs text-desk-muted">
                   Agent accounts are created from the Agents page.
                 </p>
               </div>
@@ -118,14 +136,11 @@ export function NewUserButton({ actorRole = "admin" }: { actorRole?: Role }) {
               <div>
                 {/* Managers create regular assistants only. */}
                 <input type="hidden" name="role" value="assistant" />
-                <p className="text-xs text-muted">
+                <p className="text-xs text-desk-muted">
                   New accounts are created as assistants.
                 </p>
               </div>
             )}
-            <Button type="submit" className="w-full">
-              Create user
-            </Button>
           </ActionForm>
         )}
       </Modal>

@@ -249,7 +249,7 @@ export function GroupDetails({
 
   return (
     <>
-      <SheetHeader className="border-b border-line">
+      <SheetHeader className="border-b border-desk-border">
         <SheetTitle>Details</SheetTitle>
         <SheetDescription>
           {members.length} {members.length === 1 ? "member" : "members"}
@@ -259,17 +259,17 @@ export function GroupDetails({
 
       <div className="flex min-h-0 flex-1 flex-col">
         {/* Group identity */}
-        <div className="flex items-center gap-3 border-b border-line px-4 py-4">
+        <div className="flex items-center gap-3 border-b border-desk-border px-4 py-4">
           {roomAvatarUrl ? (
             <Avatar name={roomName} size="lg" src={roomAvatarUrl} />
           ) : (
             <Avatar name={roomName} size="lg" />
           )}
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-semibold text-ink">
+            <p className="truncate text-[15px] font-semibold text-desk-text">
               {roomName}
             </p>
-            <p className="text-[12px] text-muted">
+            <p className="text-[12px] text-desk-muted">
               {isGroup ? "Group chat" : "Agent workspace"}
             </p>
           </div>
@@ -277,7 +277,7 @@ export function GroupDetails({
             <button
               type="button"
               onClick={settingsModal.openModal}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-mist hover:text-ink"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-desk-muted hover:bg-desk-hover hover:text-desk-text"
               aria-label="Group settings"
               title="Group settings"
             >
@@ -287,7 +287,7 @@ export function GroupDetails({
         </div>
 
         {/* Per-conversation mute (server-side: every device, and push) */}
-        <div className="border-b border-line px-2 py-2">
+        <div className="border-b border-desk-border px-2 py-2">
           <MuteToggle roomId={roomId} />
         </div>
 
@@ -302,7 +302,7 @@ export function GroupDetails({
             <button
               type="button"
               onClick={addModal.openModal}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-paper px-3 py-2 text-sm font-medium text-ink hover:bg-mist"
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-desk-border bg-desk-panel px-3 py-2 text-sm font-medium text-desk-text hover:bg-desk-hover"
             >
               <UserPlus className="size-4" /> Invite members
             </button>
@@ -356,15 +356,15 @@ export function GroupDetails({
         </ul>
 
         {canLeave && (
-          <div className="border-t border-line p-3">
+          <div className="border-t border-desk-border p-3">
             {confirmLeave ? (
               <div className="flex flex-col gap-2">
-                <span className="text-sm text-ink">Leave this group?</span>
+                <span className="text-sm text-desk-text">Leave this group?</span>
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setConfirmLeave(false)}
-                    className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-mist"
+                    className="rounded-md px-3 py-1.5 text-sm text-desk-muted hover:bg-desk-hover"
                   >
                     Cancel
                   </button>
@@ -391,17 +391,17 @@ export function GroupDetails({
         )}
 
         {canDelete && (
-          <div className="border-t border-line p-3">
+          <div className="border-t border-desk-border p-3">
             {confirmDelete ? (
               <div className="flex flex-col gap-2">
-                <span className="text-sm text-ink">
+                <span className="text-sm text-desk-text">
                   Delete this group for everyone? This can’t be undone.
                 </span>
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
-                    className="rounded-md px-3 py-1.5 text-sm text-muted hover:bg-mist"
+                    className="rounded-md px-3 py-1.5 text-sm text-desk-muted hover:bg-desk-hover"
                   >
                     Cancel
                   </button>
@@ -430,7 +430,7 @@ export function GroupDetails({
         {roomType === "agent_workspace" &&
           currentUserRole === "admin" &&
           agentId && (
-            <div className="border-t border-line p-3">
+            <div className="border-t border-desk-border p-3">
               <DeleteAgentChatHistoryButton
                 agentId={agentId}
                 agentName={roomName}
@@ -513,7 +513,7 @@ function MemberItem({
     busy === `remove:${member.id}` || busy === `role:${member.id}`;
 
   return (
-    <li className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 hover:bg-mist">
+    <li className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 hover:bg-desk-hover">
       <span className="relative shrink-0">
         <Avatar name={shownName} size="sm" userId={member.id} />
         <PresenceDot
@@ -522,16 +522,16 @@ function MemberItem({
         />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-1.5 truncate text-sm font-medium text-ink">
+        <p className="flex items-center gap-1.5 truncate text-sm font-medium text-desk-text">
           {shownName}
-          {self && <span className="text-[12px] text-muted">(you)</span>}
+          {self && <span className="text-[12px] text-desk-muted">(you)</span>}
           {isAdmin && (
-            <span className="inline-flex items-center gap-0.5 rounded-full bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-desk-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-desk-accent-text">
               <ShieldCheck className="size-3" /> Admin
             </span>
           )}
         </p>
-        <p className="text-xs text-muted">
+        <p className="text-xs text-desk-muted">
           <span className="capitalize">{member.role}</span>
           {member.is_active === false && " · deactivated"}
           {showWorkStatus && (
@@ -553,7 +553,7 @@ function MemberItem({
         <button
           type="button"
           onClick={onMessage}
-          className="shrink-0 rounded-md border border-line px-2.5 py-1 text-[12px] font-medium text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-900/30"
+          className="shrink-0 rounded-md border border-desk-border px-2.5 py-1 text-[12px] font-medium text-desk-accent-text hover:bg-desk-accent-soft"
         >
           Message
         </button>
@@ -563,7 +563,7 @@ function MemberItem({
         <button
           type="button"
           onClick={onSetAlias}
-          className="shrink-0 rounded-md border border-line px-2.5 py-1 text-[12px] font-medium text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-900/30"
+          className="shrink-0 rounded-md border border-desk-border px-2.5 py-1 text-[12px] font-medium text-desk-accent-text hover:bg-desk-accent-soft"
           title="The name this assistant goes by in this group"
         >
           Set name
@@ -585,7 +585,7 @@ function MemberItem({
             type="button"
             onClick={() => onSetRole(isAdmin ? "member" : "admin")}
             disabled={rowBusy || (isAdmin && onlyAdmin)}
-            className="rounded-md px-2 py-1 text-[12px] font-medium text-muted hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40 dark:hover:bg-brand-900/30 dark:hover:text-brand-300"
+            className="rounded-md px-2 py-1 text-[12px] font-medium text-desk-muted hover:bg-desk-accent-soft hover:text-desk-accent-text disabled:opacity-40"
             title={isAdmin ? "Demote to member" : "Make admin"}
           >
             {isAdmin ? "Demote" : "Make admin"}
@@ -594,7 +594,7 @@ function MemberItem({
             type="button"
             onClick={onRemove}
             disabled={rowBusy}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+            className="flex h-8 w-8 items-center justify-center rounded-md text-desk-muted hover:bg-desk-danger-soft hover:text-desk-danger-text disabled:opacity-40"
             aria-label={`Remove ${shownName}`}
             title="Remove from group"
           >
@@ -675,28 +675,28 @@ function AddMembersModal({
             {error}
           </p>
         )}
-        <p className="text-[12px] text-muted">
+        <p className="text-[12px] text-desk-muted">
           They receive an invite to accept. Managers, admins, and owners cannot
           be invited.
         </p>
-        <ul className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-line p-2">
+        <ul className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-desk-border p-2">
           {candidates.map((p) => (
             <li key={p.id}>
-              <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm text-ink hover:bg-mist">
+              <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm text-desk-text hover:bg-desk-hover">
                 <input
                   type="checkbox"
                   checked={selected.includes(p.id)}
                   onChange={() => toggle(p.id)}
                 />
-                <span className="flex-1 text-ink">{publicDisplayName(p)}</span>
-                <span className="text-xs capitalize text-muted">
+                <span className="flex-1 text-desk-text">{publicDisplayName(p)}</span>
+                <span className="text-xs capitalize text-desk-muted">
                   {p.role.replace("_", " ")}
                 </span>
               </label>
             </li>
           ))}
           {candidates.length === 0 && (
-            <li className="px-2 py-1.5 text-sm text-muted">
+            <li className="px-2 py-1.5 text-sm text-desk-muted">
               No one left to invite.
             </li>
           )}
@@ -845,7 +845,7 @@ function GroupSettingsModal({
               type="button"
               onClick={() => fileRef.current?.click()}
               disabled={uploading}
-              className="rounded-md border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-mist disabled:opacity-50"
+              className="rounded-md border border-desk-border px-3 py-1.5 text-sm font-medium text-desk-text hover:bg-desk-hover disabled:opacity-50"
             >
               {uploading ? "Uploading…" : avatarUrl ? "Change image" : "Add image"}
             </button>
@@ -853,7 +853,7 @@ function GroupSettingsModal({
               <button
                 type="button"
                 onClick={() => setAvatarUrl(null)}
-                className="ml-2 text-sm text-muted hover:text-ink"
+                className="ml-2 text-sm text-desk-muted hover:text-desk-text"
               >
                 Remove
               </button>
@@ -878,18 +878,18 @@ function GroupSettingsModal({
             disabled={!canRename}
           />
           {!canRename && (
-            <p className="mt-1 text-[12px] text-muted">Only admins can rename a group.</p>
+            <p className="mt-1 text-[12px] text-desk-muted">Only admins can rename a group.</p>
           )}
         </div>
         {canSetBackground && (
           <div>
             <Label>Chat background</Label>
-            <p className="mb-2 text-[12px] text-muted">
+            <p className="mb-2 text-[12px] text-desk-muted">
               Everyone in this group sees it behind the messages.
             </p>
             <div className="flex items-center gap-3">
               <div
-                className="h-14 w-24 shrink-0 rounded-lg border border-line bg-mist bg-cover bg-center"
+                className="h-14 w-24 shrink-0 rounded-lg border border-desk-border bg-desk-hover bg-cover bg-center"
                 style={
                   backgroundUrl
                     ? {
@@ -904,7 +904,7 @@ function GroupSettingsModal({
                   type="button"
                   onClick={() => bgFileRef.current?.click()}
                   disabled={uploadingBg}
-                  className="rounded-md border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-mist disabled:opacity-50"
+                  className="rounded-md border border-desk-border px-3 py-1.5 text-sm font-medium text-desk-text hover:bg-desk-hover disabled:opacity-50"
                 >
                   {uploadingBg
                     ? "Uploading…"
@@ -916,12 +916,12 @@ function GroupSettingsModal({
                   <button
                     type="button"
                     onClick={() => setBackgroundUrl(null)}
-                    className="ml-2 text-sm text-muted hover:text-ink"
+                    className="ml-2 text-sm text-desk-muted hover:text-desk-text"
                   >
                     Remove
                   </button>
                 )}
-                <p className="mt-1 text-[12px] text-muted">
+                <p className="mt-1 text-[12px] text-desk-muted">
                   JPG, PNG or WEBP. 5 MB or smaller.
                 </p>
               </div>
@@ -1001,7 +1001,7 @@ function AliasModal({
             autoComplete="off"
             autoFocus
           />
-          <p className="mt-1 text-[12px] text-muted">
+          <p className="mt-1 text-[12px] text-desk-muted">
             Shown for {defaultName} everywhere in this agent group. Leave empty to
             use their own name.
           </p>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { CalendarPlus, ListChecks, Pencil, Plus, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Input, Label, Select, Textarea } from "@/components/ui/Field";
@@ -129,6 +130,20 @@ export function AppointmentForm({
   const [loadingEdit, setLoadingEdit] = useState(editing);
   /** Agent-group only: also post to ICC Appointments Group. */
   const [publishTarget, setPublishTarget] = useState<"agent_icc" | "agent_only">("agent_icc");
+  const [mounted, setMounted] = useState(false);
+
+  // The sheet used to render inside the chat composer. On a phone that
+  // composer is a short absolute bar inside an overflow-hidden column, so
+  // the "fixed" sheet was clipped to that bar and the page jumped. Portal
+  // it to the body, and keep the background from scrolling underneath.
+  useEffect(() => {
+    setMounted(true);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
 
   const loadAgents = useCallback(async () => {
     const { data, error: rpcError } = await supabase.rpc("appointment_agent_names");
@@ -285,20 +300,22 @@ export function AppointmentForm({
     onClose();
   };
 
-  return (
-    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/60 sm:items-center sm:p-4">
+  if (!mounted) return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-black/60 sm:items-center sm:p-4">
       <form
         onSubmit={submit}
-        className="max-h-[var(--vvh,92dvh)] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-paper p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl"
+        className="max-h-[min(92dvh,var(--vvh,92dvh))] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-[14px] bg-desk-panel p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:rounded-[14px]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="appt-title"
       >
         <div className="mb-4 flex items-center gap-2.5">
-          <span className="flex size-9 items-center justify-center rounded-full bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-300">
+          <span className="flex size-9 items-center justify-center rounded-full bg-desk-accent-soft text-desk-accent-text">
             <CalendarPlus className="size-[18px]" />
           </span>
-          <h2 id="appt-title" className="flex-1 text-[17px] font-semibold text-ink">
+          <h2 id="appt-title" className="flex-1 text-[17px] font-semibold text-desk-text">
             {managing
               ? "Agent list"
               : reviewing
@@ -311,7 +328,7 @@ export function AppointmentForm({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex size-8 items-center justify-center rounded-full text-muted hover:bg-mist hover:text-ink"
+            className="flex size-8 items-center justify-center rounded-full text-desk-muted hover:bg-desk-hover hover:text-desk-text"
           >
             <X className="size-[18px]" />
           </button>
@@ -319,7 +336,7 @@ export function AppointmentForm({
 
         {managing ? (
           <div>
-            <p className="mb-2.5 text-[13px] text-muted">
+            <p className="mb-2.5 text-[13px] text-desk-muted">
               Dialers pick the agent from this list. Removing a name keeps the
               appointments already booked with it.
             </p>
@@ -336,21 +353,20 @@ export function AppointmentForm({
                   }
                 }}
                 maxLength={200}
-                autoFocus
               />
               <button
                 type="button"
                 onClick={() => void addAgent()}
                 disabled={listBusy || !newAgent.trim()}
-                className="flex h-10 shrink-0 items-center gap-1.5 self-center rounded-full bg-brand-600 px-4 text-[14px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                className="flex h-10 shrink-0 items-center gap-1.5 self-center rounded-[9px] bg-desk-accent px-4 text-[14px] font-semibold text-desk-on-accent hover:brightness-110 disabled:opacity-50"
               >
                 <Plus className="size-4" />
                 Add
               </button>
             </div>
-            <ul className="mt-3 max-h-[45dvh] divide-y divide-line overflow-y-auto rounded-xl border border-line">
+            <ul className="mt-3 max-h-[45dvh] divide-y divide-desk-border overflow-y-auto rounded-xl border border-desk-border">
               {(agents ?? []).map((a) => (
-                <li key={a.id} className="flex items-center gap-2 py-1.5 pl-3.5 pr-1.5 text-[14px] text-ink">
+                <li key={a.id} className="flex items-center gap-2 py-1.5 pl-3.5 pr-1.5 text-[14px] text-desk-text">
                   <span className="min-w-0 flex-1 truncate">{a.name}</span>
                   <button
                     type="button"
@@ -358,25 +374,25 @@ export function AppointmentForm({
                     disabled={listBusy}
                     aria-label={`Remove ${a.name}`}
                     title="Remove from the list"
-                    className="flex size-8 items-center justify-center rounded-full text-muted hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-950/50"
+                    className="flex size-8 items-center justify-center rounded-full text-desk-muted hover:bg-desk-danger-soft hover:text-desk-danger-text disabled:opacity-50"
                   >
                     <Trash2 className="size-4" />
                   </button>
                 </li>
               ))}
               {agents?.length === 0 && (
-                <li className="px-3.5 py-3 text-[13px] text-muted">No agents yet.</li>
+                <li className="px-3.5 py-3 text-[13px] text-desk-muted">No agents yet.</li>
               )}
             </ul>
           </div>
         ) : reviewing ? (
           <div>
-            <p className="mb-2.5 text-[13px] text-muted">
+            <p className="mb-2.5 text-[13px] text-desk-muted">
               {editing
                 ? "Check it before the change is saved."
                 : "Check it before it goes to the group."}
             </p>
-            <dl className="divide-y divide-line rounded-xl border border-line bg-mist/40 text-[14px]">
+            <dl className="divide-y divide-desk-border rounded-xl border border-desk-border bg-desk-alt text-[14px]">
               {(
                 [
                   ["Dialer", shownDialer],
@@ -392,17 +408,17 @@ export function AppointmentForm({
                 ] as const
               ).map(([k, v]) => (
                 <div key={k} className="flex gap-3 px-3.5 py-2.5">
-                  <dt className="w-20 shrink-0 text-muted">{k}</dt>
-                  <dd className="min-w-0 flex-1 break-words font-medium text-ink">{v}</dd>
+                  <dt className="w-20 shrink-0 text-desk-muted">{k}</dt>
+                  <dd className="min-w-0 flex-1 break-words font-medium text-desk-text">{v}</dd>
                 </div>
               ))}
             </dl>
             {agentGroup && !editing && (
               <fieldset className="mt-3 space-y-2">
-                <legend className="mb-1 text-[13px] font-medium text-ink">
+                <legend className="mb-1 text-[13px] font-medium text-desk-text">
                   Publish to
                 </legend>
-                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line px-3 py-2.5 text-[13px] text-ink hover:bg-mist/60">
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-desk-border px-3 py-2.5 text-[13px] text-desk-text hover:bg-desk-hover">
                   <input
                     type="radio"
                     name="publish-target"
@@ -412,7 +428,7 @@ export function AppointmentForm({
                   />
                   <span>Publish to agent and ICC Group</span>
                 </label>
-                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line px-3 py-2.5 text-[13px] text-ink hover:bg-mist/60">
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-desk-border px-3 py-2.5 text-[13px] text-desk-text hover:bg-desk-hover">
                   <input
                     type="radio"
                     name="publish-target"
@@ -454,7 +470,6 @@ export function AppointmentForm({
               <Label htmlFor="appt-client-group">Client name</Label>
               <Input
                 id="appt-client-group"
-                autoFocus
                 value={client}
                 onChange={(e) => setClient(e.target.value)}
                 required
@@ -476,7 +491,7 @@ export function AppointmentForm({
                     setError(null);
                     setManaging(true);
                   }}
-                  className="flex items-center gap-1 text-[12px] font-medium text-brand-700 hover:underline dark:text-brand-300"
+                  className="flex items-center gap-1 text-[12px] font-medium text-desk-accent-text hover:underline"
                 >
                   <ListChecks className="size-3.5" />
                   Manage list
@@ -485,7 +500,6 @@ export function AppointmentForm({
             </div>
             <Select
               id="appt-agent"
-              autoFocus
               value={agent}
               onChange={(e) => setAgent(e.target.value)}
               required
@@ -521,14 +535,14 @@ export function AppointmentForm({
           </div>
           <div className="sm:col-span-2">
             <Label htmlFor="appt-policy">
-              Policy # <span className="font-normal text-muted">(if there is one)</span>
+              Policy # <span className="font-normal text-desk-muted">(if there is one)</span>
             </Label>
             <Input id="appt-policy" value={policy} onChange={(e) => setPolicy(e.target.value)} maxLength={200} />
           </div>
           {forOthers && (
             <div className="sm:col-span-2">
               <Label htmlFor="appt-booked">
-                Booked on <span className="font-normal text-muted">(empty = today&apos;s shift)</span>
+                Booked on <span className="font-normal text-desk-muted">(empty = today&apos;s shift)</span>
               </Label>
               <Input
                 id="appt-booked"
@@ -563,7 +577,7 @@ export function AppointmentForm({
           {agentGroup && (
             <div className="sm:col-span-2">
               <Label htmlFor="appt-comment">
-                Comment <span className="font-normal text-muted">(optional)</span>
+                Comment <span className="font-normal text-desk-muted">(optional)</span>
               </Label>
               <Textarea
                 id="appt-comment"
@@ -596,7 +610,7 @@ export function AppointmentForm({
                 setError(null);
                 setManaging(false);
               }}
-              className="h-10 rounded-full bg-brand-600 px-5 text-[14px] font-semibold text-white hover:bg-brand-700"
+              className="h-10 rounded-[9px] bg-desk-accent px-5 text-[14px] font-semibold text-desk-on-accent hover:brightness-110"
             >
               Done
             </button>
@@ -606,17 +620,16 @@ export function AppointmentForm({
                 type="button"
                 onClick={() => setReviewing(false)}
                 disabled={busy}
-                className="flex h-10 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium text-ink hover:bg-mist disabled:opacity-50"
+                className="flex h-10 items-center gap-1.5 rounded-[9px] px-4 text-[14px] font-medium text-desk-text hover:bg-desk-hover disabled:opacity-50"
               >
                 <Pencil className="size-4" />
                 Edit
               </button>
               <button
                 type="button"
-                autoFocus
                 onClick={() => void confirm()}
                 disabled={busy}
-                className="h-10 rounded-full bg-brand-600 px-5 text-[14px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                className="h-10 rounded-[9px] bg-desk-accent px-5 text-[14px] font-semibold text-desk-on-accent hover:brightness-110 disabled:opacity-50"
               >
                 {busy
                   ? editing
@@ -632,14 +645,14 @@ export function AppointmentForm({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-10 rounded-full px-4 text-[14px] font-medium text-muted hover:bg-mist hover:text-ink"
+                className="h-10 rounded-[9px] px-4 text-[14px] font-medium text-desk-muted hover:bg-desk-hover hover:text-desk-text"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={loadingEdit}
-                className="h-10 rounded-full bg-brand-600 px-5 text-[14px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                className="h-10 rounded-[9px] bg-desk-accent px-5 text-[14px] font-semibold text-desk-on-accent hover:brightness-110 disabled:opacity-50"
               >
                 Review
               </button>
@@ -647,6 +660,7 @@ export function AppointmentForm({
           )}
         </div>
       </form>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -4,66 +4,80 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ── Design tokens ────────────────────────────────────────────────────────
-   Who this is for: a team booking appointments from 15:00 to 06:00, on
-   phones, mostly in the dark. So: warm charcoal rather than blue-black,
-   one mid-luminance accent lifted from the ICC mark, no gradients and no
-   glows anywhere, and a light mode that is a first-class citizen.
-
-   Token NAMES are stable — components reach for bg-paper, text-ink,
-   text-muted, border-line, bg-brand-600 … — so the whole app re-skins
-   from this file. Values are the design. */
+/* ── ICC Desk compact dark tokens ─────────────────────────────────────────
+   Semantic names (paper, ink, mist, brand-*) stay stable so existing
+   call sites restyle from this file. Values match the redesign spec. */
 @theme {
-  --font-sans: var(--font-plex), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 
-  /* Neutrals — warm charcoal register (light mode values; .dark below) */
-  --color-ink: #1c1d21; /* primary text; also intentionally-dark surfaces */
-  --color-ink-soft: #2a2c31; /* secondary dark surface */
-  --color-mist: #f6f5f2; /* app background — warm paper, not cold grey */
-  --color-paper: #ffffff; /* panels, cards, chat stream, headers */
-  --color-line: #e6e4df; /* hairline borders, dividers */
-  --color-line-strong: #cfccc5; /* form-control borders */
-  --color-muted: #6b6d70; /* secondary text, meta (AA on paper) */
+  --color-ink: #e8ecf2;
+  --color-ink-soft: #c3cad6;
+  --color-mist: #14171f;
+  --color-paper: #1b1f29;
+  --color-line: #2a3040;
+  --color-line-strong: #3a4256;
+  --color-muted: #98a2b3;
 
-  /* Chat bubbles */
-  --color-bubble: #1f8a97; /* own messages — the accent, flat */
-  --color-bubble-peer: #ffffff; /* other people's messages */
+  --color-bubble: #174049;
+  --color-bubble-peer: #1b1f29;
 
-  /* Brand — verdigris, taken from the cyan in the ICC mark and deepened
-     so white text passes AA on it (brand-600 on white ≈ 4.6:1).
-     NOTE: the scale is offset one step from where Tailwind would put it
-     (brand-600 is the primary, brand-700 the hover) because that is what
-     every existing call site expects. Do not "fix" the offset. */
-  --color-brand-50: #eaf6f7;
-  --color-brand-100: #d1edf0;
-  --color-brand-200: #a6dce2;
-  --color-brand-300: #78c7d0;
-  --color-brand-400: #4db0bc;
-  --color-brand-500: #2e9aa7;
-  --color-brand-600: #1f8a97; /* primary accent */
-  --color-brand-700: #19737e; /* hover */
-  --color-brand-800: #155d66;
-  --color-brand-900: #114950;
-  --color-brand-950: #0a2e33;
+  --color-brand-50: #12353b;
+  --color-brand-100: #12353b;
+  --color-brand-200: #1f5a66;
+  --color-brand-300: #2bb5c4;
+  --color-brand-400: #2bb5c4;
+  --color-brand-500: #2bb5c4;
+  --color-brand-600: #2bb5c4;
+  --color-brand-700: #249aa7;
+  --color-brand-800: #1f5a66;
+  --color-brand-900: #12353b;
+  --color-brand-950: #06242a;
 
-  /* Elevation — neutral and quiet. There are no coloured glows. */
-  --shadow-soft:
-    0 1px 2px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.04);
-  --shadow-lift:
-    0 4px 12px rgb(0 0 0 / 0.08), 0 16px 40px rgb(0 0 0 / 0.1);
-  /* Kept as names so call sites compile; they no longer glow. */
-  --shadow-brand: 0 1px 2px rgb(0 0 0 / 0.1);
+  /* Desk-specific extras (use via bg-desk-* / text-desk-*) */
+  --color-desk-page: #14171f;
+  --color-desk-sidebar: #0f1218;
+  --color-desk-footer: #0c0f14;
+  --color-desk-panel: #1b1f29;
+  --color-desk-alt: #171a23;
+  --color-desk-input: #14171f;
+  --color-desk-border: #2a3040;
+  --color-desk-soft: #262b38;
+  --color-desk-strong: #3a4256;
+  --color-desk-text: #e8ecf2;
+  --color-desk-secondary: #c3cad6;
+  --color-desk-muted: #98a2b3;
+  --color-desk-faint: #6b7385;
+  --color-desk-accent: #2bb5c4;
+  --color-desk-on-accent: #06242a;
+  --color-desk-accent-soft: #12353b;
+  --color-desk-accent-border: #1f5a66;
+  --color-desk-accent-text: #7fdbe6;
+  --color-desk-success: #4ade80;
+  --color-desk-success-bg: #12331f;
+  --color-desk-success-border: #1f5a36;
+  --color-desk-warning: #f5a524;
+  --color-desk-danger: #dc2626;
+  --color-desk-danger-text: #f87171;
+  --color-desk-danger-soft: #3a1a1a;
+  --color-desk-row: #222a38;
+  --color-desk-hover: #1a1f2a;
+  --color-desk-placeholder: #8b95a7;
+  --color-desk-off-bg: #232938;
+  --color-desk-off-text: #b4bccb;
+
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.2);
+  --shadow-lift: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --shadow-brand: 0 1px 2px rgb(0 0 0 / 0.2);
   --shadow-bubble: 0 0 #0000;
+
+  --radius-desk-sm: 9px;
+  --radius-desk-md: 10px;
+  --radius-desk-lg: 12px;
+  --radius-desk-xl: 14px;
 }
 
-/* shadcn/ui semantic tokens, mapped onto the palette above.
-   NOTE: --color-muted is deliberately NOT mapped here — the brand
-   @theme owns it (used app-wide as text-muted). shadcn components
-   that want a muted SURFACE use bg-secondary instead. */
 @theme inline {
-  /* next/font hashes the family name — reuse the variable it sets, or
-     headings silently fall back to the system font. */
-  --font-heading: var(--font-plex), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -89,123 +103,123 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-sm: 9px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --radius-2xl: 14px;
+  --radius-3xl: 16px;
+  --radius-4xl: 18px;
 }
 
 :root {
-  --background: #f6f5f2;
-  --foreground: #1c1d21;
-  --card: #ffffff;
-  --card-foreground: #1c1d21;
-  --popover: #ffffff;
-  --popover-foreground: #1c1d21;
-  --primary: #1f8a97;
-  --primary-foreground: #ffffff;
-  --secondary: #efeeea;
-  --secondary-foreground: #1c1d21;
-  --muted: #efeeea;
-  --muted-foreground: #6b6d70;
-  --accent: #eaf6f7;
-  --accent-foreground: #114950;
-  --destructive: #d93f45;
-  --border: #e6e4df;
-  --input: #cfccc5;
-  --ring: #1f8a97;
-  --radius: 0.5rem;
-  /* The sidebar is always dark: the deepest layer in either mode. */
-  --sidebar: #131519;
-  --sidebar-foreground: #ededea;
-  --sidebar-primary: #1f8a97;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1e2127;
-  --sidebar-accent-foreground: #ededea;
-  --sidebar-border: rgb(255 255 255 / 0.08);
-  --sidebar-ring: #4db0bc;
+  /* Dark-first redesign — light preference still gets the compact dark desk. */
+  --background: #14171f;
+  --foreground: #e8ecf2;
+  --card: #1b1f29;
+  --card-foreground: #e8ecf2;
+  --popover: #1b1f29;
+  --popover-foreground: #e8ecf2;
+  --primary: #2bb5c4;
+  --primary-foreground: #06242a;
+  --secondary: #171a23;
+  --secondary-foreground: #e8ecf2;
+  --muted: #171a23;
+  --muted-foreground: #98a2b3;
+  --accent: #12353b;
+  --accent-foreground: #7fdbe6;
+  --destructive: #dc2626;
+  --border: #2a3040;
+  --input: #2a3040;
+  --ring: #2bb5c4;
+  --radius: 0.625rem;
+  --sidebar: #0f1218;
+  --sidebar-foreground: #e8ecf2;
+  --sidebar-primary: #2bb5c4;
+  --sidebar-primary-foreground: #06242a;
+  --sidebar-accent: #222a38;
+  --sidebar-accent-foreground: #e8ecf2;
+  --sidebar-border: #232938;
+  --sidebar-ring: #2bb5c4;
 }
 
-/* ── Dark mode ─────────────────────────────────────────────────────────────
-   Class strategy: ThemeProvider toggles `.dark` on <html>. This block only
-   ADDS overrides — light mode above is untouched. Components consume the
-   semantic tokens, so redefining them here flips the whole app. The accent
-   stays the same in both modes; it was chosen to hold up on either ground.
-   A few utilities carry HARD-CODED colours that don't read a token —
-   bg-stream and bg-ink/bg-ink-soft used as dark *surfaces* rather than as
-   text — so those are re-pinned just below, since --color-ink now resolves
-   to near-white for text. */
 .dark {
-  --color-ink: #ededea; /* primary text → warm off-white */
-  --color-ink-soft: #c9cacd; /* secondary text */
-  --color-mist: #16181d; /* app background — charcoal, not black */
-  --color-paper: #1e2127; /* panels, cards, headers, peer bubbles */
-  --color-line: #2b2f36; /* hairline borders, dividers */
-  --color-line-strong: #3a3f48; /* form-control borders */
-  --color-muted: #9a9c9f; /* secondary / meta text (AA on paper) */
+  --color-ink: #e8ecf2;
+  --color-ink-soft: #c3cad6;
+  --color-mist: #14171f;
+  --color-paper: #1b1f29;
+  --color-line: #2a3040;
+  --color-line-strong: #3a4256;
+  --color-muted: #98a2b3;
+  --color-bubble: #174049;
+  --color-bubble-peer: #1b1f29;
 
-  --color-bubble: #1e3a3f; /* own messages — teal-tinted dark, calm at 2am */
-  --color-bubble-peer: #1e2127;
-
-  --background: #16181d;
-  --foreground: #ededea;
-  --card: #1e2127;
-  --card-foreground: #ededea;
-  --popover: #1e2127;
-  --popover-foreground: #ededea;
-  --primary: #1f8a97;
-  --primary-foreground: #ffffff;
-  --secondary: #262a31;
-  --secondary-foreground: #ededea;
-  --muted: #262a31; /* muted SURFACE (bg-muted / bg-secondary) */
-  --muted-foreground: #9a9c9f;
-  --accent: #1e3a3f;
-  --accent-foreground: #a6dce2;
-  --destructive: #e5484d;
-  --border: #2b2f36;
-  --input: #3a3f48;
-  --ring: #4db0bc; /* lighter focus ring for dark surfaces */
+  --background: #14171f;
+  --foreground: #e8ecf2;
+  --card: #1b1f29;
+  --card-foreground: #e8ecf2;
+  --popover: #1b1f29;
+  --popover-foreground: #e8ecf2;
+  --primary: #2bb5c4;
+  --primary-foreground: #06242a;
+  --secondary: #171a23;
+  --secondary-foreground: #e8ecf2;
+  --muted: #171a23;
+  --muted-foreground: #98a2b3;
+  --accent: #12353b;
+  --accent-foreground: #7fdbe6;
+  --destructive: #dc2626;
+  --border: #2a3040;
+  --input: #2a3040;
+  --ring: #2bb5c4;
+  --sidebar: #0f1218;
+  --sidebar-foreground: #e8ecf2;
+  --sidebar-primary: #2bb5c4;
+  --sidebar-primary-foreground: #06242a;
+  --sidebar-accent: #222a38;
+  --sidebar-accent-foreground: #e8ecf2;
+  --sidebar-border: #232938;
+  --sidebar-ring: #2bb5c4;
 }
 
-/* Hard-coded-colour utilities re-pinned for dark so intentionally-dark chrome
-   (the chat backdrop, call/toast/modal surfaces, the mobile active-chat pill)
-   stays dark even though --color-ink now maps to near-white for text. */
 .dark .bg-stream {
-  background-color: #16181d;
+  background-color: #14171f;
 }
 .dark .bg-ink,
 .dark .hover\:bg-ink:hover {
-  background-color: #1e2127;
+  background-color: #1b1f29;
 }
 .dark .bg-ink-soft {
-  background-color: #262a31;
+  background-color: #171a23;
 }
 .dark .bg-ink\/70 {
-  background-color: rgb(22 24 29 / 0.72);
+  background-color: rgb(20 23 31 / 0.72);
 }
 .dark .bg-ink\/60 {
-  background-color: rgb(22 24 29 / 0.62);
+  background-color: rgb(20 23 31 / 0.62);
 }
 .dark .bg-ink\/50 {
-  background-color: rgb(22 24 29 / 0.58);
+  background-color: rgb(20 23 31 / 0.58);
 }
 .dark .bg-ink\/80 {
-  background-color: rgb(22 24 29 / 0.82);
+  background-color: rgb(20 23 31 / 0.82);
 }
 .dark .bg-ink\/90,
 .dark .hover\:bg-ink\/90:hover {
-  background-color: rgb(22 24 29 / 0.92);
+  background-color: rgb(20 23 31 / 0.92);
 }
 .dark .bg-ink\/95 {
-  background-color: rgb(22 24 29 / 0.95);
+  background-color: rgb(20 23 31 / 0.95);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
+  }
+
+  :focus-visible {
+    outline: 2px solid #2bb5c4;
+    outline-offset: 1px;
   }
 }
 
@@ -215,18 +229,14 @@ body {
 }
 
 html {
-  /* Kill the grey tap flash on iOS/Android webviews. */
   -webkit-tap-highlight-color: transparent;
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 html.dark {
   color-scheme: dark;
 }
 
-/* iOS zooms the page into any field with text under 16px when it is
-   focused. Pinch-zoom is allowed (no maximum-scale), so stop that jump by
-   giving fields 16px text on iOS only (-webkit-touch-callout is iOS-only). */
 @supports (-webkit-touch-callout: none) {
   input,
   select,
@@ -237,29 +247,19 @@ html.dark {
 
 body {
   @apply bg-mist text-ink antialiased font-sans;
-  /* Plex has real tabular figures; counts and times should line up. */
   font-variant-numeric: tabular-nums;
-  /* No rubber-band page bounce / accidental pull-to-refresh inside the
-     app shell (the store apps load this page in a webview). */
   overscroll-behavior-y: none;
 }
 
 ::selection {
-  background: color-mix(in oklab, var(--color-brand-600) 22%, white);
-}
-.dark ::selection {
-  background: color-mix(in oklab, var(--color-brand-600) 45%, #16181d);
+  background: color-mix(in oklab, #2bb5c4 35%, #14171f);
 }
 
-/* App-shell height that tracks the on-screen keyboard: a client hook
-   keeps --vvh in sync with visualViewport.height on iOS Safari, where
-   the keyboard overlays instead of resizing the layout viewport. */
 @utility h-app {
   height: 100dvh;
   height: var(--vvh, 100dvh);
 }
 
-/* Horizontal chip rows scroll without showing a scrollbar. */
 @utility no-scrollbar {
   scrollbar-width: none;
   &::-webkit-scrollbar {
@@ -267,62 +267,36 @@ body {
   }
 }
 
-/* The accent, flat. The name survives from when it was a gradient;
-   buttons, own bubbles and active nav all use it, and it is one colour. */
 @utility bg-brand-grad {
   background-color: var(--color-brand-600);
 }
 
-/* The sidebar's ground: the deepest layer in both modes. */
 @utility bg-ink-grad {
   background-color: var(--sidebar);
 }
 
-/* Chat stream backdrop: the app background, so bubbles sit on paper
-   with nothing painted underneath them. */
 @utility bg-stream {
   background-color: var(--color-mist);
 }
 
-/* Sign-in ground — charcoal with a single soft wash of the accent, the
-   one place the palette is allowed to be atmospheric. */
 @utility bg-hero {
-  background-color: #16181d;
-  background-image: radial-gradient(
-    60rem 36rem at 72% -12%,
-    rgb(31 138 151 / 0.2),
-    transparent 62%
-  );
+  background-color: #14171f;
 }
 
-/* ── Glass ──────────────────────────────────────────────────────────────
-   After iOS 26's Liquid Glass, for the controls layer that floats over the
-   conversation (the composer) — never for content itself, and never glass
-   on glass. Translucent so it takes its colour from what scrolls beneath,
-   a strong saturate so that colour reads through the blur, and a bright
-   inset top edge standing in for the specular highlight. Browsers cannot
-   refract; the SVG displacement tricks that fake it are too slow on the
-   mid-range Android phones this team uses, so there is no lensing. */
 @utility glass {
-  background-color: color-mix(in oklab, var(--color-paper) 58%, transparent);
-  -webkit-backdrop-filter: blur(20px) saturate(1.8);
-  backdrop-filter: blur(20px) saturate(1.8);
-  border: 1px solid rgb(255 255 255 / 0.55);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.7),
-    0 1px 2px rgb(0 0 0 / 0.06),
-    0 8px 24px rgb(0 0 0 / 0.08);
+  background-color: color-mix(in oklab, var(--color-paper) 72%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid #2a3040;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
 }
+
 .dark .glass {
-  background-color: color-mix(in oklab, var(--color-paper) 55%, transparent);
-  border-color: rgb(255 255 255 / 0.09);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.1),
-    0 8px 24px rgb(0 0 0 / 0.35);
+  background-color: color-mix(in oklab, var(--color-paper) 72%, transparent);
+  border-color: #2a3040;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
 }
-/* Anyone who asked the OS for less transparency or more contrast gets a
-   solid surface with a real border — the glass is decoration, the text
-   field is not. */
+
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .glass,
   .dark .glass {
@@ -331,4 +305,13 @@ body {
     backdrop-filter: none;
     border-color: var(--color-line-strong);
   }
+}
+
+/* Uppercase section / table labels */
+@utility desk-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-desk-muted);
 }

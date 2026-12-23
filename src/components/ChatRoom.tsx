@@ -569,9 +569,27 @@ export function ChatRoom({
     const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (own) setDayZone(own);
   }, []);
+  const visibleMessages = useMemo(() => {
+    if (roomType !== "agent_workspace") {
+      return messages.filter((m) => !(m.kind === "system" && m.deleted_at));
+    }
+    const hide = new Set([
+      "member_added",
+      "member_removed",
+      "swap",
+      "room_renamed",
+    ]);
+    return messages.filter((m) => {
+      if (m.kind !== "system") return true;
+      if (m.deleted_at) return false;
+      const event = (m.metadata as { event?: unknown } | null)?.event;
+      return typeof event !== "string" || !hide.has(event);
+    });
+  }, [messages, roomType]);
+
   const sections = useMemo(
-    () => buildDaySections(messages, new Date(), dayZone),
-    [messages, dayZone],
+    () => buildDaySections(visibleMessages, new Date(), dayZone),
+    [visibleMessages, dayZone],
   );
   // A call starting or ending here is the moment to re-check for Join.
   const lastCallEventId = useMemo(() => {
@@ -1566,13 +1584,13 @@ export function ChatRoom({
       : null;
 
   return (
-    <div className="relative flex h-full flex-col bg-stream">
+    <div className="relative flex h-full flex-col bg-desk-page">
       {/* ── Header ─────────────────────────────────────────────── */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-line/80 bg-paper/90 px-1.5 pb-2 pt-[calc(env(safe-area-inset-top)+0.5rem)] backdrop-blur-md sm:px-3">
+      <div className="flex h-16 shrink-0 items-center gap-1.5 border-b border-desk-border bg-desk-alt px-1.5 pt-[env(safe-area-inset-top)] sm:px-3">
         {leading === "account" ? (
           <Link
             href="/account"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink active:bg-mist"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[9px] text-desk-text hover:bg-desk-hover"
             aria-label="Your account"
           >
             <CircleUserRound className="size-6" />
@@ -1580,7 +1598,7 @@ export function ChatRoom({
         ) : (
           <Link
             href="/rooms"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink active:bg-mist sm:hidden"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[9px] text-desk-text hover:bg-desk-hover sm:hidden"
             aria-label="Back to chats"
           >
             <ChevronLeft className="size-6" />
@@ -1592,7 +1610,7 @@ export function ChatRoom({
             <Avatar name={roomName} size="sm" userId={dmOtherUserId} />
             <PresenceDot
               online={dmOtherOnline}
-              className="absolute -bottom-0.5 -right-0.5 ring-2 ring-paper"
+              className="absolute -bottom-0.5 -right-0.5 ring-2 ring-desk-alt"
             />
           </span>
         ) : roomAvatarUrl ? (
@@ -1600,25 +1618,29 @@ export function ChatRoom({
             <Avatar name={roomName} size="sm" src={roomAvatarUrl} />
           </span>
         ) : (
-          <span className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300 sm:ml-0">
+          <span className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-desk-accent-border bg-desk-accent-soft text-desk-accent-text sm:ml-0">
             <Hash className="size-[18px]" strokeWidth={1.75} />
           </span>
         )}
 
         <div className="ml-1 min-w-0 flex-1">
-          <h1 className="truncate text-[16px] font-semibold leading-tight text-ink">
+          <h1 className="truncate text-[16px] font-bold leading-tight text-desk-text">
             {roomName}
           </h1>
           {typingLabel ? (
-            <p className="truncate text-[12px] font-medium text-brand-600 dark:text-brand-300">
+            <p className="truncate text-[12px] font-medium text-desk-accent-text">
               {typingLabel}
             </p>
           ) : roomType === "dm" ? (
-            <p className="text-[12px] text-muted">
+            <p
+              className={`text-[12px] ${
+                dmOtherOnline ? "font-medium text-desk-success" : "text-desk-muted"
+              }`}
+            >
               {dmOtherOnline ? "Online" : "Offline"}
             </p>
           ) : (
-            <p className="truncate text-[12px] text-muted">
+            <p className="truncate text-[12px] text-desk-muted">
               {members.length} members
             </p>
           )}
@@ -1635,7 +1657,7 @@ export function ChatRoom({
           <button
             type="button"
             onClick={() => setRoomSearchOpen(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-mist active:bg-mist"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[9px] text-desk-muted hover:bg-desk-hover hover:text-desk-text"
             aria-label="Search this chat"
             title="Search this chat"
           >
@@ -1645,7 +1667,7 @@ export function ChatRoom({
         {canOpenAppointments && (
           <Link
             href={`/rooms/${roomId}/appointments`}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-brand-700 hover:bg-mist active:bg-mist dark:text-brand-300 sm:w-auto sm:gap-1 sm:px-2.5 sm:text-[13px] sm:font-semibold"
+            className="flex h-10 shrink-0 items-center justify-center gap-1 rounded-[9px] border border-desk-accent-border bg-desk-accent-soft px-2.5 text-desk-accent-text hover:brightness-110 sm:text-[13px] sm:font-semibold"
             aria-label="Appointments"
             title={
               appointmentCount != null
@@ -1673,7 +1695,7 @@ export function ChatRoom({
         <button
           type="button"
           onClick={() => startTransition(() => setShowMembers(true))}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-mist active:bg-mist"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[9px] text-desk-muted hover:bg-desk-hover hover:text-desk-text"
           aria-label="Conversation details"
         >
           <Info className="size-5" />
@@ -1754,7 +1776,7 @@ export function ChatRoom({
             {/* Scrim: message bubbles must stay legible over any photo. */}
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-0 bg-mist/80 dark:bg-mist/85"
+              className="pointer-events-none absolute inset-0 bg-desk-page/80"
             />
           </>
         )}
@@ -1780,7 +1802,7 @@ export function ChatRoom({
             currentUserRole !== "manager" && (
               // Without this, 36 people open the room, find every colleague's
               // message gone, and report it as lost data.
-              <p className="mx-auto mb-3 max-w-md rounded-xl bg-brand-50 px-3 py-2 text-center text-[12px] leading-snug text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">
+              <p className="mx-auto mb-3 max-w-md rounded-[10px] border border-desk-accent-border bg-desk-accent-soft px-3 py-2 text-center text-[12px] leading-snug text-desk-accent-text">
                 Only you, managers and administrators can see what you post
                 here. Other people&apos;s messages are hidden from you, and
                 yours from them.
@@ -1792,7 +1814,7 @@ export function ChatRoom({
                 type="button"
                 onClick={() => void loadOlder()}
                 disabled={older.loading}
-                className="rounded-full bg-secondary px-3.5 py-1.5 text-[12px] font-medium text-ink/80 active:bg-line disabled:opacity-50"
+                className="rounded-full border border-desk-border bg-desk-panel px-3.5 py-1.5 text-[12px] font-medium text-desk-secondary hover:bg-desk-hover disabled:opacity-50"
               >
                 {older.loading ? "Loading…" : "Load earlier messages"}
               </button>
@@ -1803,7 +1825,7 @@ export function ChatRoom({
               <div className="my-3 flex justify-center">
                 <span
                   suppressHydrationWarning
-                  className="rounded-full bg-secondary px-3 py-1 text-[11px] font-medium text-muted"
+                  className="rounded-full border border-desk-border bg-desk-soft px-3 py-1 text-[11px] font-medium text-desk-muted"
                 >
                   {day.label}
                 </span>
@@ -1812,7 +1834,7 @@ export function ChatRoom({
                 if (g.kind === "system") {
                   return (
                     <div key={g.key} className="flex justify-center py-1.5">
-                      <span className="rounded-full bg-line/60 px-3 py-1 text-[11px] text-muted">
+                      <span className="rounded-full bg-desk-soft px-3 py-1 text-[11px] text-desk-muted">
                         {g.message.body}
                       </span>
                     </div>
@@ -1913,7 +1935,7 @@ export function ChatRoom({
                       ))}
                       <p
                         suppressHydrationWarning
-                        className="mt-1 flex items-center gap-1 text-[11px] tabular-nums text-muted/80"
+                        className="mt-1 flex items-center gap-1 text-[11px] tabular-nums text-desk-faint"
                       >
                         {formatMsgTime(last.created_at)}
                         {!last.deleted_at && (
@@ -1945,12 +1967,12 @@ export function ChatRoom({
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="flex items-baseline gap-2 pl-0.5">
-                        <span className="truncate text-[13px] font-semibold text-brand-700 dark:text-brand-300">
+                        <span className="truncate text-[13px] font-semibold text-desk-accent-text">
                           {name}
                         </span>
                         <span
                           suppressHydrationWarning
-                          className="shrink-0 text-[11px] tabular-nums text-muted"
+                          className="shrink-0 text-[11px] tabular-nums text-desk-muted"
                         >
                           {formatMsgTime(first.created_at)}
                         </span>
@@ -2041,8 +2063,8 @@ export function ChatRoom({
             style={{ bottom: composerH + 16 }}
             className={`absolute right-4 z-10 flex items-center justify-center gap-1.5 rounded-full border shadow-md backdrop-blur transition active:scale-95 ${
               unseenBelow > 0
-                ? "border-transparent bg-brand-600 px-3.5 h-10 text-[13px] font-semibold text-white hover:bg-brand-700"
-                : "h-10 w-10 border-line/70 bg-paper text-ink hover:bg-mist"
+                ? "h-10 border-transparent bg-desk-accent px-3.5 text-[13px] font-semibold text-desk-on-accent hover:brightness-110"
+                : "h-10 w-10 border-desk-border bg-desk-panel text-desk-text hover:bg-desk-hover"
             }`}
           >
             {unseenBelow > 0 && (
@@ -2060,7 +2082,7 @@ export function ChatRoom({
           ref={bindComposer}
           className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
         >
-          <p className="glass mx-auto w-full max-w-3xl rounded-2xl px-4 py-3 text-center text-[13px] text-muted">
+          <p className="mx-auto w-full max-w-3xl rounded-[12px] border border-desk-border bg-desk-panel px-4 py-3 text-center text-[13px] text-desk-muted">
             Agents and assistants can&apos;t message or call each other privately.
             Use the agent group instead.
           </p>
@@ -2072,7 +2094,7 @@ export function ChatRoom({
           ref={bindComposer}
           className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
         >
-          <p className="glass mx-auto w-full max-w-3xl rounded-2xl px-4 py-3 text-center text-[13px] text-muted">
+          <p className="mx-auto w-full max-w-3xl rounded-[12px] border border-desk-border bg-desk-panel px-4 py-3 text-center text-[13px] text-desk-muted">
             Loading clock…
           </p>
         </div>
@@ -2083,7 +2105,7 @@ export function ChatRoom({
           ref={bindComposer}
           className="absolute inset-x-0 bottom-0 z-20 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3"
         >
-          <p className="glass mx-auto w-full max-w-3xl rounded-2xl px-4 py-3 text-center text-[13px] text-muted">
+          <p className="mx-auto w-full max-w-3xl rounded-[12px] border border-desk-border bg-desk-panel px-4 py-3 text-center text-[13px] text-desk-muted">
             You&apos;re clocked out. Press Clocking in! to type in this group, or
             ask a manager to allow typing while clocked out.
           </p>
@@ -2108,7 +2130,7 @@ export function ChatRoom({
             <button
               type="button"
               onClick={() => setApptOpen(true)}
-              className="flex h-12 items-center gap-2 rounded-full bg-brand-600 px-6 text-[15px] font-semibold text-white shadow-soft transition-[transform,background-color] hover:bg-brand-700 active:scale-95"
+              className="flex h-12 items-center gap-2 rounded-[10px] bg-desk-accent px-6 text-[15px] font-semibold text-desk-on-accent shadow-soft transition-[transform,filter] hover:brightness-110 active:scale-95"
             >
               {reportForm ? (
                 <ClipboardList className="size-5" />
@@ -2134,15 +2156,15 @@ export function ChatRoom({
         ) : (
         <>
         {replyTo && (
-          <div className="glass mx-auto mb-2 flex w-full max-w-3xl items-center gap-2 rounded-2xl px-3.5 py-2">
+          <div className="mx-auto mb-2 flex w-full max-w-3xl items-center gap-2 rounded-[12px] border border-desk-border bg-desk-panel px-3.5 py-2">
             <div className="min-w-0 flex-1">
-              <p className="text-[12px] font-semibold text-brand-700 dark:text-brand-300">
+              <p className="text-[12px] font-semibold text-desk-accent-text">
                 Replying to{" "}
                 {replyTo.sender_id
                   ? (memberMap.get(replyTo.sender_id) ?? "Member")
                   : "System"}
               </p>
-              <p className="truncate text-[13px] text-muted">
+              <p className="truncate text-[13px] text-desk-muted">
                 {messageSnippet(replyTo)}
               </p>
             </div>
@@ -2150,7 +2172,7 @@ export function ChatRoom({
               type="button"
               onClick={() => setReplyTo(null)}
               aria-label="Cancel reply"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-mist active:bg-mist"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-desk-muted hover:bg-desk-hover hover:text-desk-text"
             >
               <X className="size-[18px]" />
             </button>
@@ -2165,18 +2187,18 @@ export function ChatRoom({
             onClose={() => setApptOpen(false)}
           />
         )}
-        <div className="mx-auto mb-1.5 flex w-fit items-center gap-1.5">
+        <div className="mx-auto mb-1.5 flex w-fit max-w-full flex-wrap items-center justify-center gap-1.5">
         {groupAppointments && (
           <button
             type="button"
             onClick={() => setApptOpen(true)}
-            className="glass flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold text-brand-700 transition-transform active:scale-95 dark:text-brand-300"
+            className="flex h-9 items-center gap-1.5 rounded-full border border-desk-accent-border bg-desk-accent-soft px-3.5 text-[13px] font-semibold text-desk-accent-text transition-transform active:scale-95"
           >
             <CalendarPlus className="size-4" />
             New appointment
           </button>
         )}
-        <div className="glass flex w-fit items-center gap-0.5 rounded-full px-1.5 py-1">
+        <div className="hidden w-fit items-center gap-0.5 rounded-full border border-desk-border bg-desk-panel px-1.5 py-1 sm:flex">
           {(
             [
               { kind: "bold", label: "Bold", Icon: Bold },
@@ -2193,12 +2215,40 @@ export function ChatRoom({
               onClick={() => applyFormat(kind)}
               aria-label={label}
               title={label}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-muted transition-colors hover:bg-ink/5 hover:text-ink dark:hover:bg-white/10"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-desk-muted transition-colors hover:bg-desk-hover hover:text-desk-text"
             >
               <Icon className="size-4" />
             </button>
           ))}
         </div>
+        <details className="relative sm:hidden">
+          <summary className="flex h-9 w-9 list-none items-center justify-center rounded-full border border-desk-border bg-desk-panel text-[13px] font-semibold text-desk-secondary [&::-webkit-details-marker]:hidden">
+            Aa
+          </summary>
+          <div className="absolute bottom-full left-1/2 z-20 mb-2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-desk-border bg-desk-panel px-1.5 py-1 shadow-lift">
+            {(
+              [
+                { kind: "bold", label: "Bold", Icon: Bold },
+                { kind: "italic", label: "Italic", Icon: Italic },
+                { kind: "underline", label: "Underline", Icon: Underline },
+                { kind: "bullet", label: "Bulleted list", Icon: List },
+                { kind: "number", label: "Numbered list", Icon: ListOrdered },
+              ] as const
+            ).map(({ kind, label, Icon }) => (
+              <button
+                key={kind}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyFormat(kind)}
+                aria-label={label}
+                title={label}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-desk-muted hover:bg-desk-hover hover:text-desk-text"
+              >
+                <Icon className="size-4" />
+              </button>
+            ))}
+          </div>
+        </details>
         </div>
         <form
           onSubmit={submit}
@@ -2219,7 +2269,7 @@ export function ChatRoom({
             type="button"
             disabled={sending || voiceBusy}
             onClick={() => fileRef.current?.click()}
-            className="glass flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink/75 transition-transform active:scale-95 disabled:opacity-40"
+            className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full border border-desk-border bg-desk-panel text-desk-secondary transition-transform active:scale-95 hover:text-desk-text disabled:opacity-40"
             aria-label="Attach file"
           >
             <Paperclip className="size-[21px]" />
@@ -2237,7 +2287,7 @@ export function ChatRoom({
             onPick={insertEmoji}
           />
           {voiceBusy ? null : (
-          <div className="glass relative flex min-h-11 flex-1 items-end rounded-[22px] px-4 py-2.5 transition-[border-color] focus-within:!border-brand-400/70">
+          <div className="relative flex min-h-[46px] flex-1 items-end rounded-full border border-desk-border bg-desk-panel px-4 py-2.5 transition-[border-color] focus-within:border-desk-accent">
             <MentionPopup
               matches={mentionMatches}
               activeIndex={mentionIndex}
@@ -2264,7 +2314,7 @@ export function ChatRoom({
               rows={1}
               maxLength={MAX_MESSAGE_CHARS}
               placeholder={staged.length > 0 ? "Add a caption…" : "Message"}
-              className="max-h-32 w-full resize-none bg-transparent text-[16px] leading-snug text-ink outline-none placeholder:text-muted"
+              className="max-h-32 w-full resize-none bg-transparent text-[14.5px] leading-snug text-desk-text outline-none placeholder:text-desk-placeholder"
               onKeyDown={(e) => {
                 if (mention && mentionMatches.length > 0) {
                   if (e.key === "ArrowDown") {
@@ -2304,7 +2354,7 @@ export function ChatRoom({
           <button
             type="submit"
             disabled={sending || (staged.length === 0 && !body.trim())}
-            className="flex h-11 w-11 shrink-0 animate-in zoom-in-75 fade-in items-center justify-center rounded-full bg-brand-600 text-white shadow-soft transition-[opacity,transform,background-color] duration-150 hover:bg-brand-700 active:scale-95 disabled:opacity-40 motion-reduce:animate-none"
+            className="flex h-[46px] w-[46px] shrink-0 animate-in zoom-in-75 fade-in items-center justify-center rounded-full bg-desk-accent text-desk-on-accent transition-[opacity,transform,background-color] duration-150 hover:brightness-110 active:scale-95 disabled:opacity-40 motion-reduce:animate-none"
             aria-label="Send"
           >
             <SendHorizontal className="size-5" />
@@ -2325,7 +2375,7 @@ export function ChatRoom({
             className={`glass ml-auto mt-1 w-fit rounded-full px-2.5 py-0.5 text-right text-[11px] tabular-nums ${
               body.length >= MAX_MESSAGE_CHARS
                 ? "font-semibold text-red-600 dark:text-red-400"
-                : "text-muted"
+                : "text-desk-muted"
             }`}
           >
             {body.length} / {MAX_MESSAGE_CHARS}
@@ -2376,11 +2426,11 @@ export function ChatRoom({
       >
         <SheetContent
           side="right"
-          className="w-[88%] gap-0 bg-paper sm:max-w-sm"
+          className="w-[88%] gap-0 bg-desk-panel sm:max-w-sm"
         >
           {detailsTab === "counts" ? (
             <>
-              <SheetHeader className="border-b border-line">
+              <SheetHeader className="border-b border-desk-border">
                 <SheetTitle>Details</SheetTitle>
                 <SheetDescription>How many each person posted</SheetDescription>
               </SheetHeader>
@@ -2397,7 +2447,7 @@ export function ChatRoom({
             </>
           ) : detailsTab === "media" ? (
             <>
-              <SheetHeader className="border-b border-line">
+              <SheetHeader className="border-b border-desk-border">
                 <SheetTitle>Details</SheetTitle>
                 <SheetDescription>Shared files and links</SheetDescription>
               </SheetHeader>
@@ -2414,7 +2464,7 @@ export function ChatRoom({
             </>
           ) : roomType === "dm" ? (
             <>
-              <SheetHeader className="border-b border-line">
+              <SheetHeader className="border-b border-desk-border">
                 <SheetTitle>Details</SheetTitle>
                 <SheetDescription>Direct message</SheetDescription>
               </SheetHeader>
@@ -2427,7 +2477,7 @@ export function ChatRoom({
                 {members.map((m) => (
                   <li
                     key={m.id}
-                    className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 hover:bg-mist"
+                    className="flex items-center gap-3 rounded-[10px] px-2.5 py-2.5 hover:bg-desk-hover"
                   >
                     <MemberRow
                       member={m}
@@ -2448,11 +2498,11 @@ export function ChatRoom({
                   </li>
                 ))}
               </ul>
-              <div className="space-y-2 border-t border-line p-2">
+              <div className="space-y-2 border-t border-desk-border p-2">
                 <MuteToggle roomId={roomId} />
                 {confirmDeleteDm ? (
-                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 dark:border-red-900/50 dark:bg-red-950/30">
-                    <p className="text-[13px] text-ink">
+                  <div className="rounded-[10px] border border-desk-danger/40 bg-desk-danger-soft p-3">
+                    <p className="text-[13px] text-desk-text">
                       Delete this chat for you only? The other person keeps it.
                     </p>
                     <div className="mt-2 flex gap-2">
@@ -2460,7 +2510,7 @@ export function ChatRoom({
                         type="button"
                         disabled={deletingDm}
                         onClick={() => setConfirmDeleteDm(false)}
-                        className="h-9 flex-1 rounded-lg bg-mist text-[13px] font-semibold text-ink"
+                        className="h-9 flex-1 rounded-[9px] border border-desk-strong bg-transparent text-[13px] font-semibold text-desk-text hover:bg-desk-hover"
                       >
                         Cancel
                       </button>
@@ -2479,7 +2529,7 @@ export function ChatRoom({
                             router.push("/rooms");
                           })();
                         }}
-                        className="h-9 flex-1 rounded-lg bg-red-600 text-[13px] font-semibold text-white disabled:opacity-50"
+                        className="h-9 flex-1 rounded-[9px] bg-desk-danger text-[13px] font-semibold text-white disabled:opacity-50"
                       >
                         {deletingDm ? "Deleting…" : "Delete"}
                       </button>
@@ -2489,7 +2539,7 @@ export function ChatRoom({
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteDm(true)}
-                    className="flex h-10 w-full items-center justify-center gap-2 rounded-xl text-[13px] font-semibold text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-[9px] text-[13px] font-semibold text-desk-danger-text hover:bg-desk-danger-soft"
                   >
                     <Trash2 className="size-4" />
                     Delete chat
@@ -2637,7 +2687,7 @@ function EditBox({
   }, []);
 
   return (
-    <div className="w-72 max-w-full rounded-2xl border border-brand-200 bg-paper px-3 py-2 shadow-xs">
+    <div className="w-72 max-w-full rounded-[14px] border border-desk-accent-border bg-desk-panel px-3 py-2">
       <textarea
         ref={ref}
         value={value}
@@ -2658,13 +2708,13 @@ function EditBox({
             onCancel();
           }
         }}
-        className="max-h-40 w-full resize-none bg-transparent text-[15px] leading-relaxed text-ink outline-none"
+        className="max-h-40 w-full resize-none bg-transparent text-[14.5px] leading-relaxed text-desk-text outline-none"
       />
       <div className="mt-1 flex justify-end gap-2 text-[13px]">
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg px-2.5 py-1 text-muted hover:bg-mist"
+          className="rounded-[9px] px-2.5 py-1 text-desk-muted hover:bg-desk-hover hover:text-desk-text"
         >
           Cancel
         </button>
@@ -2672,7 +2722,7 @@ function EditBox({
           type="button"
           disabled={busy || !value.trim()}
           onClick={() => onSave(value)}
-          className="rounded-lg bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+          className="rounded-[9px] bg-desk-accent px-3 py-1 font-medium text-desk-on-accent hover:brightness-110 disabled:opacity-40"
         >
           Save
         </button>
@@ -2731,22 +2781,22 @@ function Bubble({
   // attachment, or actions (actions are suppressed by the caller).
   if (msg.deleted_at) {
     return (
-      <div className="rounded-2xl border border-line/60 px-3.5 py-2 text-[13px] italic text-muted">
+      <div className="rounded-[14px] border border-desk-border px-3.5 py-2 text-[13px] italic text-desk-muted">
         This message was deleted
       </div>
     );
   }
 
-  const accent = mentionsMe ? "border-l-2 border-brand-500 pl-2" : undefined;
+  const accent = mentionsMe ? "border-l-2 border-desk-accent pl-2" : undefined;
 
   const replyQuote = msg.reply_to ? (
     <button
       type="button"
       onClick={onJumpToReply}
-      className={`mb-1 block w-full truncate rounded-lg border-l-2 px-2 py-1 text-left text-[12px] ${
+      className={`mb-1 block w-full truncate rounded-[9px] border-l-2 px-2 py-1 text-left text-[12px] ${
         mine
-          ? "border-brand-400/60 bg-paper text-ink shadow-sm ring-1 ring-line/60"
-          : "border-brand-400 bg-brand-50/70 text-muted dark:bg-brand-900/30 dark:text-ink-soft"
+          ? "border-desk-accent-border bg-desk-panel text-desk-text ring-1 ring-desk-border"
+          : "border-desk-accent bg-desk-accent-soft text-desk-secondary"
       }`}
     >
       <span className="font-semibold">{repliedAuthor}</span>
@@ -2760,15 +2810,15 @@ function Bubble({
   const metaOnBubble = (onBubble: boolean) =>
     onBubble
       ? mine
-        ? "text-white/70 dark:text-ink/70"
-        : "text-muted"
-      : "text-muted";
+        ? "text-desk-accent-text/80"
+        : "text-desk-faint"
+      : "text-desk-faint";
   const pinOnBubble = (onBubble: boolean) =>
     onBubble
       ? mine
-        ? "text-white/80 dark:text-ink/80"
-        : "text-amber-700 dark:text-amber-300"
-      : "text-amber-700 dark:text-amber-300";
+        ? "text-desk-accent-text"
+        : "text-amber-400"
+      : "text-amber-400";
 
   const editedMark = (onBubble: boolean) =>
     msg.edited_at ? (
@@ -2793,14 +2843,12 @@ function Bubble({
     ) : null;
 
   const shape = mine
-    ? `rounded-2xl ${tail ? "rounded-br-md" : ""}`
-    : `rounded-2xl ${tail ? "rounded-bl-md" : ""}`;
-  // Own messages sit on the bubble token: the accent in light mode, a
-  // teal-tinted dark in dark mode so a wall of your own posts at 2am is
-  // calm rather than a column of bright fills. No shadows on either.
+    ? `rounded-[14px] ${tail ? "rounded-tr-[4px]" : ""}`
+    : `rounded-[14px] ${tail ? "rounded-tl-[4px]" : ""}`;
+  // Desk bubbles: outgoing teal panel, incoming dark panel.
   const surface = mine
-    ? "bg-bubble text-white dark:text-ink"
-    : "border border-line/70 bg-bubble-peer text-ink";
+    ? "border border-desk-accent-border bg-bubble text-desk-text"
+    : "border border-desk-soft bg-bubble-peer text-desk-text";
 
   // A caption lives in body; show it only when it differs from the
   // filename (a captionless file send stores the filename in body).
@@ -2836,7 +2884,7 @@ function Bubble({
       // A <div>, not a <p>: a body with "- " or "1. " lines renders a real
       // list, and a list inside a <p> is invalid HTML — the browser closes
       // the <p> early and the page no longer matches what React drew.
-      <div className="mt-1 select-text whitespace-pre-wrap break-words px-1 text-[14px] text-ink">
+      <div className="mt-1 select-text whitespace-pre-wrap break-words px-1 text-[14.5px] text-desk-text">
         {renderBody(caption, msg, mentionMap, false)}
         {editedMark(false)}
         {pinMarkEl(false)}
@@ -2899,7 +2947,7 @@ function Bubble({
       {replyQuote}
       <div className={`px-3.5 py-2 ${shape} ${surface}`}>
         {/* A <div>, not a <p>: see the caption above. */}
-        <div className="select-text whitespace-pre-wrap break-words text-[15px] leading-relaxed">
+        <div className="select-text whitespace-pre-wrap break-words text-[14.5px] leading-relaxed">
           {renderBody(msg.body, msg, mentionMap, mine)}
           {editedMark(true)}
           {pinMarkEl(true)}
@@ -2930,7 +2978,7 @@ function AttachmentFile({
     <>
       <span
         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-          mine ? "bg-white/20" : "bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300"
+          mine ? "bg-desk-accent-soft text-desk-accent-text" : "bg-desk-soft text-desk-accent-text"
         }`}
       >
         <FileText className="size-[18px]" />
@@ -2941,7 +2989,7 @@ function AttachmentFile({
         </span>
         <span
           className={`block text-[11.5px] ${
-            mine ? "text-white/70" : "text-muted"
+            mine ? "text-desk-accent-text/80" : "text-desk-muted"
           }`}
         >
           {failed ? "Unavailable" : formatBytes(size) || "Attachment"}
@@ -2990,7 +3038,7 @@ function AttachmentImage({
   if (failed) {
     return (
       <div
-        className={`border border-line bg-paper px-3.5 py-2 text-[14px] font-medium text-muted ${shape}`}
+        className={`border border-desk-border bg-desk-panel px-3.5 py-2 text-[14px] font-medium text-desk-muted ${shape}`}
       >
         {name} · unavailable
       </div>
@@ -3000,7 +3048,7 @@ function AttachmentImage({
   if (!url) {
     return (
       <div
-        className={`h-44 w-56 max-w-full animate-pulse bg-line/70 ${shape}`}
+        className={`h-44 w-56 max-w-full animate-pulse bg-desk-soft ${shape}`}
       />
     );
   }
@@ -3012,7 +3060,7 @@ function AttachmentImage({
       <button
         type="button"
         onClick={() => setZoomed(true)}
-        className={`block overflow-hidden border border-line bg-paper ${shape}`}
+        className={`block overflow-hidden border border-desk-border bg-desk-panel ${shape}`}
         aria-label={`Open image ${name}`}
       >
         {/* eslint-disable-next-line @next/next/no-img-element -- signed
@@ -3051,7 +3099,7 @@ function DetailsTabs({
     ...(showCounts ? [{ key: "counts" as const, label: "Counts" }] : []),
   ];
   return (
-    <div className="flex shrink-0 gap-1 border-b border-line bg-mist/40 p-2">
+    <div className="flex shrink-0 gap-1 border-b border-desk-border bg-desk-alt p-2">
       {tabs.map((t) => {
         const active = value === t.key;
         return (
@@ -3060,10 +3108,10 @@ function DetailsTabs({
             type="button"
             onClick={() => onChange(t.key)}
             aria-pressed={active}
-            className={`h-8 flex-1 rounded-lg text-[13px] font-semibold transition-colors ${
+            className={`h-8 flex-1 rounded-[9px] text-[13px] font-semibold transition-colors ${
               active
-                ? "bg-paper text-ink shadow-xs"
-                : "text-muted hover:text-ink"
+                ? "bg-desk-panel text-desk-text"
+                : "text-desk-muted hover:text-desk-text"
             }`}
           >
             {t.label}
@@ -3091,15 +3139,15 @@ function MemberRow({
         <Avatar name={name} size="sm" userId={member.id} />
         <PresenceDot
           online={online}
-          className="absolute -bottom-0.5 -right-0.5 ring-2 ring-paper"
+          className="absolute -bottom-0.5 -right-0.5 ring-2 ring-desk-panel"
         />
       </span>
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium text-ink">
+        <p className="truncate text-sm font-medium text-desk-text">
           {name}
-          {self && <span className="ml-1.5 text-[12px] text-muted">(you)</span>}
+          {self && <span className="ml-1.5 text-[12px] text-desk-muted">(you)</span>}
         </p>
-        <p className="text-xs capitalize text-muted">
+        <p className="text-xs capitalize text-desk-muted">
           {member.role}
           {showWorkStatus && (
             <>

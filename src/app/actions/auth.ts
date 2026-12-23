@@ -56,6 +56,16 @@ export async function signIn(
       await supabase.auth.signOut({ scope: "local" });
       return { error: DEACTIVATED };
     }
+
+    // Seed / refresh the recoverable vault with the password that just
+    // worked — covers accounts created before the vault existed.
+    try {
+      const { createServiceClient } = await import("@/lib/supabase/server");
+      const { storeEncryptedPassword } = await import("@/lib/password-vault");
+      await storeEncryptedPassword(createServiceClient(), user.id, password);
+    } catch {
+      // Login already succeeded; vault is best-effort.
+    }
   }
 
   const h = await headers();
@@ -88,7 +98,20 @@ export async function updatePassword(
   }
 
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   const { error } = await supabase.auth.updateUser({ password });
   if (error) return { error: error.message };
+
+  if (user) {
+    try {
+      const { createServiceClient } = await import("@/lib/supabase/server");
+      const { storeEncryptedPassword } = await import("@/lib/password-vault");
+      await storeEncryptedPassword(createServiceClient(), user.id, password);
+    } catch {
+      // Auth password already changed; vault is best-effort.
+    }
+  }
   return { success: "Password changed. Use it the next time you sign in." };
 }

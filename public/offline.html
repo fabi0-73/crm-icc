@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#16181d" />
+    <meta name="robots" content="noindex" />
     <title>ICC Desk — Offline</title>
     <link rel="icon" href="/icons/icon-192.png" />
     <style>
@@ -67,6 +68,21 @@
         cursor: pointer;
       }
       button:hover { filter: brightness(1.05); }
+      button:disabled {
+        opacity: 0.65;
+        cursor: wait;
+      }
+      #details {
+        margin: 1rem 0 0;
+        text-align: left;
+        font-size: 0.72rem;
+        line-height: 1.4;
+        color: var(--muted);
+        word-break: break-word;
+        white-space: pre-wrap;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      #details:empty { display: none; }
     </style>
   </head>
   <body>
@@ -74,7 +90,189 @@
       <img src="/icons/icon-192.png" alt="ICC Desk" width="64" height="64" />
       <h1>You’re offline</h1>
       <p>ICC Desk needs a connection. Check your network, then try again.</p>
-      <button type="button" onclick="location.reload()">Retry</button>
+      <button type="button" id="retry">Retry</button>
+      <p id="details" aria-live="polite"></p>
     </main>
+    <script>
+      (function () {
+        var HEALTH_URL = "/api/version";
+        var ATTEMPTS = 3;
+        var BASE_MS = 500;
+        var params = new URLSearchParams(window.location.search);
+        var retryBtn = document.getElementById("retry");
+        var detailsEl = document.getElementById("details");
+        var busy = false;
+
+        function sleep(ms) {
+          return new Promise(function (resolve) {
+            setTimeout(resolve, ms);
+          });
+        }
+
+        function setDetails(lines) {
+          detailsEl.textContent = lines.filter(Boolean).join("\n");
+        }
+
+        function initialDetails() {
+          var lines = ["Technical details"];
+          if (params.get("url")) lines.push("nav: " + params.get("url"));
+          if (params.get("err")) lines.push("nav error: " + params.get("err"));
+          if (params.get("probe")) lines.push("probe: " + params.get("probe"));
+          if (params.get("probeStatus")) {
+            lines.push("probe status: " + params.get("probeStatus"));
+          }
+          if (params.get("probeErr")) {
+            lines.push("probe error: " + params.get("probeErr"));
+          }
+          if (params.get("src")) lines.push("source: " + params.get("src"));
+          // Never use navigator.onLine as proof of offline — only as a hint.
+          lines.push(
+            "browser online flag: " +
+              (typeof navigator.onLine === "boolean"
+                ? String(navigator.onLine)
+                : "n/a") +
+              " (hint only)",
+          );
+          if (lines.length > 1) setDetails(lines);
+        }
+
+        async function probeOnce() {
+          var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          var timer =
+            ctrl &&
+            setTimeout(function () {
+              try {
+                ctrl.abort();
+              } catch (_) {}
+            }, 8000);
+          try {
+            var res = await fetch(HEALTH_URL, {
+              cache: "no-store",
+              headers: { Accept: "application/json" },
+              signal: ctrl ? ctrl.signal : undefined,
+            });
+            return {
+              url: HEALTH_URL,
+              ok: res.ok,
+              status: res.status,
+              error: res.ok ? null : "HTTP " + res.status,
+            };
+          } catch (err) {
+            return {
+              url: HEALTH_URL,
+              ok: false,
+              status: 0,
+              error:
+                (err && err.name ? err.name : "Error") +
+                ": " +
+                (err && err.message ? err.message : String(err)),
+            };
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        }
+
+        async function probeWithRetries() {
+          var last = null;
+          for (var i = 0; i < ATTEMPTS; i++) {
+            last = await probeOnce();
+            if (last.ok) return last;
+            if (i < ATTEMPTS - 1) await sleep(BASE_MS * Math.pow(2, i));
+          }
+          return last;
+        }
+
+        async function clearOfflineCaches() {
+          if (!("caches" in window)) return;
+          try {
+            var keys = await caches.keys();
+            await Promise.all(
+              keys.map(function (key) {
+                return caches.delete(key);
+              }),
+            );
+          } catch (_) {
+            /* ignore */
+          }
+        }
+
+        function goApp() {
+          var target = "/rooms";
+          try {
+            var from = params.get("url");
+            if (from) {
+              var u = new URL(from, window.location.origin);
+              if (u.origin === window.location.origin) {
+                target = u.pathname + u.search + u.hash;
+              }
+            }
+          } catch (_) {
+            /* keep /rooms */
+          }
+          if (!target || target === "/offline.html") target = "/rooms";
+          // Bust any intermediate caches; SW bypasses /offline.html itself.
+          var sep = target.indexOf("?") >= 0 ? "&" : "?";
+          window.location.replace(target + sep + "_reconn=" + Date.now());
+        }
+
+        async function retry() {
+          if (busy) return;
+          busy = true;
+          retryBtn.disabled = true;
+          retryBtn.textContent = "Checking…";
+          setDetails(["Technical details", "Checking " + HEALTH_URL + "…"]);
+
+          var result = await probeWithRetries();
+          if (result && result.ok) {
+            setDetails([
+              "Technical details",
+              "probe: " + result.url,
+              "probe status: " + result.status,
+              "Connected — reloading…",
+            ]);
+            await clearOfflineCaches();
+            // Ask SW to refresh so we don't keep an old navigate fallback.
+            try {
+              if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+                navigator.serviceWorker.controller.postMessage({
+                  type: "icc-offline-recheck",
+                });
+                var reg = await navigator.serviceWorker.getRegistration();
+                if (reg) await reg.update();
+              }
+            } catch (_) {
+              /* ignore */
+            }
+            goApp();
+            return;
+          }
+
+          setDetails([
+            "Technical details",
+            "probe: " + (result && result.url ? result.url : HEALTH_URL),
+            "probe status: " + (result ? result.status : 0),
+            "probe error: " +
+              (result && result.error ? result.error : "unreachable"),
+            "browser online flag: " +
+              (typeof navigator.onLine === "boolean"
+                ? String(navigator.onLine)
+                : "n/a") +
+              " (hint only)",
+          ]);
+          retryBtn.disabled = false;
+          retryBtn.textContent = "Retry";
+          busy = false;
+        }
+
+        retryBtn.addEventListener("click", function () {
+          void retry();
+        });
+
+        initialDetails();
+        // Auto-check once on open — recovers when SW was wrong and the
+        // backend is already reachable (no navigator.onLine short-circuit).
+        void retry();
+      })();
+    </script>
   </body>
 </html>

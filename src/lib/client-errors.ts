@@ -37,6 +37,65 @@ function environmentClues(): string {
   }
 }
 
+export function isChunkLoadFailure(value: unknown): boolean {
+  const msg =
+    typeof value === "string"
+      ? value
+      : value instanceof Error
+        ? value.message
+        : value && typeof value === "object" && "message" in value
+          ? String((value as { message: unknown }).message)
+          : String(value ?? "");
+  return /Loading chunk|ChunkLoadError/i.test(msg);
+}
+
+/**
+ * A deploy can leave this browser holding a failed copy of a page script
+ * (Electron caches that failure). Pull the script again, drop the service
+ * worker caches, and reload. At most twice per tab so a real outage cannot
+ * spin forever.
+ */
+export async function recoverFromChunkError(error: unknown): Promise<void> {
+  const msg =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  const urls = msg.match(/https?:\/\/[^\s)]+/g) ?? [];
+  await Promise.all(
+    urls.map((url) =>
+      fetch(url, { cache: "reload", credentials: "same-origin" }).catch(() => undefined),
+    ),
+  );
+  try {
+    if ("serviceWorker" in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((reg) => reg.unregister()));
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    }
+  } catch {
+    /* ignore */
+  }
+  const key = "icc:chunk-reload";
+  let tries = 0;
+  try {
+    tries = Number(sessionStorage.getItem(key) || "0") || 0;
+    if (tries >= 2) return;
+    sessionStorage.setItem(key, String(tries + 1));
+  } catch {
+    return;
+  }
+  window.location.reload();
+}
+
 export function reportClientError(error: unknown, where: string) {
   if (typeof window === "undefined") return;
   const err =

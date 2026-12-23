@@ -14,8 +14,8 @@ export type ResolvedTheme = "light" | "dark";
 /** localStorage key holding the persisted preference. */
 export const THEME_STORAGE_KEY = "icc.theme";
 
-/** Default when nothing is stored yet. */
-export const DEFAULT_THEME: Theme = "system";
+/** Default when nothing is stored yet — compact dark desk. */
+export const DEFAULT_THEME: Theme = "dark";
 
 export function isTheme(value: unknown): value is Theme {
   return value === "light" || value === "dark" || value === "system";
