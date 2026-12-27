@@ -61,6 +61,89 @@ export type DeletionFootprint = {
 
 const STAFF_ROLES: Role[] = ["admin", "manager", "assistant", "under_agent", "leader", "owner"];
 
+/**
+ * Re-open assignments closed when the account was archived, unless that
+ * assistant already has a live assignment to the same agent. Put them
+ * back in the agent workspace chat as well.
+ */
+async function restoreArchivedAssignments(
+  service: ReturnType<typeof createServiceClient>,
+  userId: string,
+) {
+  const { data: closed } = await service
+    .from("assignments")
+    .select("id, agent_id")
+    .eq("assistant_id", userId)
+    .eq("removal_reason", "Account archived")
+    .not("removed_at", "is", null);
+  if (!closed?.length) return;
+
+  for (const row of closed) {
+    const { data: profile } = await service
+      .from("profiles")
+      .select("role")
+      .eq("id", userId)
+      .maybeSingle();
+    const { data: live } = await service
+      .from("assignments")
+      .select("id, agent_id")
+      .eq("assistant_id", userId)
+      .is("removed_at", null);
+    const liveRows = live ?? [];
+    if (liveRows.some((item) => item.agent_id === row.agent_id)) continue;
+    if (
+      (profile?.role === "under_agent" || profile?.role === "leader") &&
+      liveRows.length > 0
+    ) {
+      continue;
+    }
+
+    const { error } = await service
+      .from("assignments")
+      .update({ removed_at: null, removed_by: null, removal_reason: null })
+      .eq("id", row.id);
+    if (error) continue;
+
+    const { data: room } = await service
+      .from("rooms")
+      .select("id")
+      .eq("agent_id", row.agent_id)
+      .eq("type", "agent_workspace")
+      .maybeSingle();
+    if (!room) continue;
+    await service.from("room_members").upsert(
+      {
+        room_id: room.id,
+        user_id: userId,
+        can_view_history_from: null,
+      },
+      { onConflict: "room_id,user_id" },
+    );
+  }
+}
+
+/** Put an admin or owner back on every agent workspace. */
+async function addToAllAgentWorkspaces(
+  service: ReturnType<typeof createServiceClient>,
+  userId: string,
+  asRoomAdmin: boolean,
+) {
+  const { data: rooms } = await service
+    .from("rooms")
+    .select("id")
+    .eq("type", "agent_workspace");
+  if (!rooms?.length) return;
+  await service.from("room_members").upsert(
+    rooms.map((room) => ({
+      room_id: room.id,
+      user_id: userId,
+      role: asRoomAdmin ? "admin" : "member",
+      can_view_history_from: null,
+    })),
+    { onConflict: "room_id,user_id" },
+  );
+}
+
 export async function createUserAccount(
   _prev: ActionState,
   formData: FormData,
@@ -131,6 +214,10 @@ export async function createUserAccount(
     await storeEncryptedPassword(service, userId, password);
   } catch {
     // Auth account exists; vault is best-effort. Admin can reset later.
+  }
+
+  if (role === "admin" || role === "owner") {
+    await addToAllAgentWorkspaces(service, userId, role === "owner");
   }
 
   await service.from("audit_logs").insert({
@@ -367,7 +454,10 @@ export async function deactivateUser(
   // groups are not stuck with an inactive sole admin.
   await service
     .from("assignments")
-    .update({ removed_at: new Date().toISOString() })
+    .update({
+      removed_at: new Date().toISOString(),
+      removal_reason: "Account archived",
+    })
     .eq("assistant_id", userId)
     .is("removed_at", null);
 
@@ -442,6 +532,17 @@ export async function reactivateUser(
       .eq("id", userId);
     return { error: `Could not reactivate: ${unbanError.message}` };
   }
+
+  const { data: revived } = await service
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .maybeSingle();
+  if (revived?.role === "admin" || revived?.role === "owner") {
+    await addToAllAgentWorkspaces(service, userId, revived.role === "owner");
+  }
+
+  await restoreArchivedAssignments(service, userId);
 
   if (target?.deletion_requested_at) {
     const { data: agent } = await service

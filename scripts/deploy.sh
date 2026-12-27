@@ -43,12 +43,26 @@ fi
 "${SSH[@]}" "$USER@$HOST" "
   set -e
   cd $APP_DIR
-  # remove code dirs so deleted files don't linger; env/node_modules survive
+  # Keep the live .next until the new build succeeds. Building in place
+  # deleted CSS/JS under the running server and took the site down.
   rm -rf src supabase scripts docs public ops
   tar xzf /tmp/$BUNDLE -C $APP_DIR
   rm -f /tmp/$BUNDLE
   npm ci --no-audit --no-fund 2>&1 | tail -1
-  BUILD_ID='$BUILD_ID' npx next build 2>&1 | tail -5
+  rm -rf .next-build
+  # Build beside the live tree. The running server keeps reading .next
+  # until this build finishes and the directories are swapped.
+  if ! NEXT_DIST_DIR=.next-build BUILD_ID='$BUILD_ID' npx next build > /tmp/crm-next-build.log 2>&1; then
+    echo 'BUILD FAILED — live .next left in place'
+    tail -20 /tmp/crm-next-build.log
+    rm -rf .next-build
+    exit 1
+  fi
+  tail -5 /tmp/crm-next-build.log
+  rm -rf .next-prev
+  if [ -d .next ]; then mv .next .next-prev; fi
+  mv .next-build .next
+  rm -rf .next-prev
   # keep files owned by the service user once it exists (Step 6 hardening)
   id -u crmicc >/dev/null 2>&1 && chown -R crmicc: $APP_DIR
   systemctl restart $SERVICE

@@ -35,10 +35,27 @@ type MessageHit = {
 function formatWhen(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const zone = "Europe/Tirane";
+  const day = (value: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(value);
+  if (day(d) === day(now)) {
+    return d.toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: zone,
+    });
   }
-  return d.toLocaleDateString([], { month: "short", day: "numeric", year: "2-digit" });
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "2-digit",
+    timeZone: zone,
+  });
 }
 
 /** Excerpt around the first match, so a long message shows the relevant bit. */
@@ -144,17 +161,10 @@ export function GlobalSearch() {
         const [peopleRes, msgRes, apptRes] = await Promise.all([
           peopleQuery,
           // Full history via RLS — not limited to messages already on screen.
-          supabase
-            .from("messages")
-            .select("id, room_id, sender_id, body, created_at")
-            .is("deleted_at", null)
-            .neq("kind", "system")
-            .ilike(
-              "body",
-              `%${q.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`,
-            )
-            .order("created_at", { ascending: false })
-            .limit(MAX_MESSAGES),
+          supabase.rpc("search_visible_messages", {
+            p_query: q,
+            p_limit: MAX_MESSAGES,
+          }),
           // Appointment rows (client / phone / policy) → linked chat messages.
           supabase.rpc("search_appointments_for_desk", {
             p_query: q,

@@ -69,7 +69,13 @@ export async function signIn(
   }
 
   const h = await headers();
-  const dest = next.startsWith("/") ? next : "/rooms";
+  const dest =
+    next.startsWith("/") &&
+    !next.startsWith("//") &&
+    !next.includes("\\") &&
+    !next.includes("://")
+      ? next
+      : "/rooms";
   redirect(sitePath(dest, h));
 }
 

@@ -175,9 +175,10 @@ function safeKeyName(name: string) {
 }
 
 function formatMsgTime(iso: string) {
-  return new Date(iso).toLocaleTimeString([], {
+  return new Date(iso).toLocaleTimeString("en-US", {
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: "Europe/Tirane",
   });
 }
 

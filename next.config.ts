@@ -47,6 +47,8 @@ try {
 const assetPrefix = `/b/${buildId}`;
 
 const nextConfig: NextConfig = {
+  // Deploy builds into .next-build while the live server keeps serving .next.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   // Keep file tracing inside crm-icc/crm-icc (not the parent crm-icc/).
   outputFileTracingRoot: appRoot,
   env: { APP_BUILD_ID: buildId },
@@ -62,7 +64,7 @@ const nextConfig: NextConfig = {
       {
         source: "/sw.js",
         headers: [
-          { key: "Cache-Control", value: "public, max-age=0, must-revalidate" },
+          { key: "Cache-Control", value: "no-store, max-age=0, must-revalidate" },
           { key: "Service-Worker-Allowed", value: "/" },
           { key: "Content-Type", value: "application/javascript; charset=utf-8" },
         ],

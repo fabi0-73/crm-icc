@@ -860,17 +860,19 @@ export function ClockStatusBoard() {
   );
 
   const resetPeople = useMemo(() => {
-    const list = [...people].sort((a, b) =>
-      publicDisplayName({
-        full_name: a.full_name,
-        public_name: a.public_name,
-      }).localeCompare(
+    const list = people
+      .filter((p) => p.role === "assistant")
+      .sort((a, b) =>
         publicDisplayName({
-          full_name: b.full_name,
-          public_name: b.public_name,
-        }),
-      ),
-    );
+          full_name: a.full_name,
+          public_name: a.public_name,
+        }).localeCompare(
+          publicDisplayName({
+            full_name: b.full_name,
+            public_name: b.public_name,
+          }),
+        ),
+      );
     return list;
   }, [people]);
 

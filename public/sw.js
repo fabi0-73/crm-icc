@@ -12,7 +12,7 @@
  * after those fail do we serve offline.html.
  */
 
-const CACHE_VERSION = "icc-desk-pwa-v11";
+const CACHE_VERSION = "icc-desk-pwa-v12";
 const PRECACHE = [
   "/offline.html",
   "/icons/icon-192.png",
@@ -34,6 +34,7 @@ function shouldBypassCache(url) {
   if (path.startsWith("/b/")) return true; // assetPrefix build bust paths
   if (path === "/manifest.webmanifest") return true;
   if (path === "/offline.html") return true;
+  if (path === "/sw.js") return true;
   return false;
 }
 

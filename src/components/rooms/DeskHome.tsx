@@ -11,9 +11,17 @@ import { Avatar } from "@/components/Avatar";
 import { roomEmoji } from "@/lib/room-emoji";
 
 function greeting() {
-  const h = new Date().getHours();
-  if (h < 12) return "Good morning";
-  if (h < 18) return "Good afternoon";
+  // Server and the first client paint must use the same hour. Staff PCs
+  // are often on US time while the VPS is on Tirane time.
+  const hour = Number(
+    new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      hourCycle: "h23",
+      timeZone: "Europe/Tirane",
+    }).format(new Date()),
+  );
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
   return "Good evening";
 }
 

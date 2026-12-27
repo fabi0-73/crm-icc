@@ -252,6 +252,69 @@ export async function unarchiveAgent(
     .maybeSingle();
 
   if (room) {
+    const { data: staff } = await service
+      .from("profiles")
+      .select("id, role")
+      .eq("is_active", true)
+      .in("role", ["admin", "owner"]);
+    if (staff?.length) {
+      await service.from("room_members").upsert(
+        staff.map((person) => ({
+          room_id: room.id,
+          user_id: person.id,
+          role: person.role === "owner" ? "admin" : "member",
+          can_view_history_from: null,
+        })),
+        { onConflict: "room_id,user_id" },
+      );
+    }
+
+    const { data: closed } = await service
+      .from("assignments")
+      .select("id, assistant_id")
+      .eq("agent_id", agentId)
+      .eq("removal_reason", "Agent archived")
+      .not("removed_at", "is", null);
+    for (const row of closed ?? []) {
+      const { data: assistant } = await service
+        .from("profiles")
+        .select("is_active")
+        .eq("id", row.assistant_id)
+        .maybeSingle();
+      if (!assistant?.is_active) continue;
+      const { data: assistantRole } = await service
+        .from("profiles")
+        .select("role")
+        .eq("id", row.assistant_id)
+        .maybeSingle();
+      const { data: live } = await service
+        .from("assignments")
+        .select("id, agent_id")
+        .eq("assistant_id", row.assistant_id)
+        .is("removed_at", null);
+      const liveRows = live ?? [];
+      if (liveRows.some((item) => item.agent_id === agentId)) continue;
+      if (
+        (assistantRole?.role === "under_agent" || assistantRole?.role === "leader") &&
+        liveRows.length > 0
+      ) {
+        continue;
+      }
+      const { error: reopenError } = await service
+        .from("assignments")
+        .update({ removed_at: null, removed_by: null, removal_reason: null })
+        .eq("id", row.id);
+      if (reopenError) continue;
+      await service.from("room_members").upsert(
+        {
+          room_id: room.id,
+          user_id: row.assistant_id,
+          can_view_history_from: null,
+        },
+        { onConflict: "room_id,user_id" },
+      );
+    }
+
     await service.from("messages").insert({
       room_id: room.id,
       sender_id: null,

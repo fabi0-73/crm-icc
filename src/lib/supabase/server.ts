@@ -10,6 +10,10 @@ export async function createClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      // Middleware is the only place that can persist a rotated refresh
+      // token. A Server Component refresh raced that write and left the
+      // browser holding an already-used token.
+      auth: { autoRefreshToken: false },
       cookies: {
         getAll() {
           return cookieStore.getAll();

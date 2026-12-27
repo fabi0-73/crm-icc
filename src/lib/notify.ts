@@ -343,7 +343,17 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
       updateViaCache: "none",
     });
   } catch {
-    return null;
+    // iPhone Safari sometimes fails the first script fetch. One retry
+    // is enough when the failure was transient.
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      return await navigator.serviceWorker.register("/sw.js", {
+        scope: "/",
+        updateViaCache: "none",
+      });
+    } catch {
+      return null;
+    }
   }
 }
 

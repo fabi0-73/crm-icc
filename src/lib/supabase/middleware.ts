@@ -112,7 +112,22 @@ export async function updateSession(request: NextRequest) {
 
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
+
+  // A refresh token the browser can no longer use must not stay in the
+  // cookie jar, or every request retries the same failed refresh.
+  if (
+    !user &&
+    authError &&
+    /refresh token/i.test(authError.message)
+  ) {
+    for (const cookie of request.cookies.getAll()) {
+      if (cookie.name.startsWith("sb-") || cookie.name.includes("auth-token")) {
+        response.cookies.set(cookie.name, "", { path: "/", maxAge: 0 });
+      }
+    }
+  }
 
   if (!user && !isPublic(pathname)) {
     const next = encodeURIComponent(pathname);
