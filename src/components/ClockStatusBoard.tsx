@@ -1981,8 +1981,9 @@ export function ClockStatusBoard() {
                   })
                 : "this assistant"}
             </span>
-            ’s Office clock-in/out and worked hours for today only. Other days
-            stay unchanged.
+            ’s worked hours for today only. Other days stay unchanged. If they
+            are clocked in, they stay Working and today’s hours start again
+            from zero.
           </p>
         </div>
       </Modal>
