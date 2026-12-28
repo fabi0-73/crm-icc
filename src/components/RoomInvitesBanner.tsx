@@ -42,7 +42,8 @@ export function RoomInvitesBanner({ dark = false }: { dark?: boolean }) {
     void load();
 
     const refresh = () => {
-      if (!cancelled) void load();
+      if (cancelled || document.visibilityState !== "visible") return;
+      void load();
     };
 
     // Poll + focus is enough for invites; realtime is best-effort only.

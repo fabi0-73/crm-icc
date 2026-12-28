@@ -707,6 +707,14 @@ export function ClockStatusBoard() {
   useEffect(() => {
     let cancelled = false;
     let channel: ReturnType<typeof supabase.channel> | null = null;
+    let reloadTimer: number | null = null;
+    const reloadSoon = () => {
+      if (reloadTimer != null) window.clearTimeout(reloadTimer);
+      reloadTimer = window.setTimeout(() => {
+        reloadTimer = null;
+        if (!cancelled) void load();
+      }, 1500);
+    };
     void (async () => {
       await ensureRealtimeAuth(supabase);
       if (cancelled) return;
@@ -715,16 +723,12 @@ export function ClockStatusBoard() {
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "staff_clock" },
-          () => {
-            void load();
-          },
+          reloadSoon,
         )
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "assistant_work_status" },
-          () => {
-            void load();
-          },
+          reloadSoon,
         )
         .subscribe();
     })();
@@ -734,6 +738,7 @@ export function ClockStatusBoard() {
     return () => {
       cancelled = true;
       window.clearInterval(id);
+      if (reloadTimer != null) window.clearTimeout(reloadTimer);
       if (channel) void supabase.removeChannel(channel);
     };
   }, [load, supabase]);

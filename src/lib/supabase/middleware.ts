@@ -6,6 +6,22 @@ import { sitePath } from "@/lib/site-url";
 // here: it runs with the (still valid) session it is about to clear.
 const PUBLIC_PATHS = ["/login", "/privacy", "/signup"];
 
+function hasSessionCookie(request: NextRequest) {
+  return request.cookies
+    .getAll()
+    .some(
+      (cookie) =>
+        cookie.name.startsWith("sb-") || cookie.name.includes("auth-token"),
+    );
+}
+
+function authCheckUnavailable(error: { message: string; status?: number } | null) {
+  if (!error) return false;
+  const status = error.status ?? 0;
+  if (status === 0 || status >= 500) return true;
+  return /timeout|fetch failed|network|temporar/i.test(error.message);
+}
+
 function isPublic(pathname: string) {
   // Bare "/" must be public too: PWABuilder's Windows packager loads the
   // site root and fails icon detection if that URL 307s to /login.
@@ -115,6 +131,19 @@ export async function updateSession(request: NextRequest) {
     error: authError,
   } = await supabase.auth.getUser();
 
+  // A timed-out sign-in check is not a logout. Keep the cookies and let
+  // the caller retry, so a short overload does not bounce people to login.
+  if (!user && hasSessionCookie(request) && authCheckUnavailable(authError)) {
+    const unavailable = new NextResponse("Sign-in check timed out. Try again.", {
+      status: 503,
+      headers: { "Retry-After": "2", "Cache-Control": "no-store" },
+    });
+    response.cookies.getAll().forEach(({ name, value, ...options }) => {
+      unavailable.cookies.set(name, value, options);
+    });
+    return unavailable;
+  }
+
   // A refresh token the browser can no longer use must not stay in the
   // cookie jar, or every request retries the same failed refresh.
   if (
@@ -130,6 +159,11 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (!user && !isPublic(pathname)) {
+    // Background clock calls must not turn into a login page. A login
+    // redirect here stored /api/clock-presence as the post-login path.
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "signed out" }, { status: 401 });
+    }
     const next = encodeURIComponent(pathname + request.nextUrl.search);
     const redirect = redirectWithCookies(request, `/login?next=${next}`, response);
     return noStoreDocument ? withNoStore(redirect) : redirect;

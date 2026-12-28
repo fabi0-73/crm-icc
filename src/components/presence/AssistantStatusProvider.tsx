@@ -228,9 +228,20 @@ export function AssistantStatusProvider({
 
   useEffect(() => {
     if (!canSet && !canView) return;
-    // Break max length / cooldown need a tighter poll than the old 60s status tick.
-    const id = window.setInterval(() => setTick((t) => t + 1), 10_000);
-    return () => window.clearInterval(id);
+    // Hidden tabs skip the poll. A visible tab catches up on the next tick
+    // and when it becomes visible again.
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      setTick((t) => t + 1);
+    }, 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setTick((t) => t + 1);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [canSet, canView]);
 
   useEffect(() => {
