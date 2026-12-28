@@ -20,6 +20,7 @@ export default async function AgentGroupAppointmentsPage({
     "assistant",
     "agent",
     "under_agent",
+    "leader",
   ]);
 
   const { data: allowed } = await supabase.rpc("can_review_agent_group", {

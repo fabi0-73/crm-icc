@@ -76,7 +76,7 @@ async function restoreArchivedAssignments(
     .eq("assistant_id", userId)
     .eq("removal_reason", "Account archived")
     .not("removed_at", "is", null);
-  if (!closed?.length) return;
+  if (!closed?.length) return null;
 
   for (const row of closed) {
     const { data: profile } = await service
@@ -102,7 +102,7 @@ async function restoreArchivedAssignments(
       .from("assignments")
       .update({ removed_at: null, removed_by: null, removal_reason: null })
       .eq("id", row.id);
-    if (error) continue;
+    if (error) return error.message;
 
     const { data: room } = await service
       .from("rooms")
@@ -120,6 +120,7 @@ async function restoreArchivedAssignments(
       { onConflict: "room_id,user_id" },
     );
   }
+  return null;
 }
 
 /** Put an admin or owner back on every agent workspace. */
@@ -279,6 +280,13 @@ export async function resetUserPassword(
     password,
   });
   if (error) return { error: error.message };
+
+  const { error: revokeError } = await service.rpc("revoke_user_sessions", {
+    p_user: userId,
+  });
+  if (revokeError) {
+    return { error: `Password was changed, but open sessions could not be ended: ${revokeError.message}` };
+  }
 
   try {
     await storeEncryptedPassword(service, userId, password);
@@ -470,6 +478,13 @@ export async function deactivateUser(
   // Stop lock-screen pushes for a closed account (login is already banned).
   await service.from("push_subscriptions").delete().eq("user_id", userId);
 
+  const { error: clockError } = await service.rpc("clock_out_user_office", {
+    p_user: userId,
+  });
+  if (clockError) {
+    return { error: `Account archived, but Office clock-out failed: ${clockError.message}` };
+  }
+
   await service.from("audit_logs").insert({
     actor_id: actor.id,
     action: "user.deactivated",
@@ -542,7 +557,10 @@ export async function reactivateUser(
     await addToAllAgentWorkspaces(service, userId, revived.role === "owner");
   }
 
-  await restoreArchivedAssignments(service, userId);
+  const assignmentError = await restoreArchivedAssignments(service, userId);
+  if (assignmentError) {
+    return { error: `Account is active, but an assignment could not be restored: ${assignmentError}` };
+  }
 
   if (target?.deletion_requested_at) {
     const { data: agent } = await service
@@ -1047,7 +1065,7 @@ export async function updateMyName(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const { user } = await requireRole(["admin", "manager"]);
+  const { user } = await requireRole(["admin", "manager", "under_agent", "leader"]);
   const fullName = String(formData.get("full_name") ?? "").trim();
   if (!fullName) return { error: "Name cannot be empty." };
 
@@ -1119,21 +1137,26 @@ export async function setAgentManagers(
     (r: { manager_id: string }) => r.manager_id,
   );
 
-  const { error: clearError } = await service
-    .from("agent_managers")
-    .delete()
-    .eq("agent_id", agentId);
-  if (clearError) return { error: clearError.message };
-
   if (managerIds.length > 0) {
-    const { error: insertError } = await service.from("agent_managers").insert(
+    const { error: insertError } = await service.from("agent_managers").upsert(
       managerIds.map((managerId) => ({
         agent_id: agentId,
         manager_id: managerId,
         assigned_by: user.id,
       })),
+      { onConflict: "agent_id,manager_id" },
     );
     if (insertError) return { error: insertError.message };
+  }
+
+  const removedIds = previousIds.filter((id) => !managerIds.includes(id));
+  if (removedIds.length > 0) {
+    const { error: clearError } = await service
+      .from("agent_managers")
+      .delete()
+      .eq("agent_id", agentId)
+      .in("manager_id", removedIds);
+    if (clearError) return { error: clearError.message };
   }
 
   // Keep agents.manager_id in sync with one of the managers (or null) so

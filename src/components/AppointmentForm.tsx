@@ -34,11 +34,14 @@ function whenDay(date: string): string {
   });
 }
 
-/** Today on this device, YYYY-MM-DD (the latest a booking day can be). */
-function localToday(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** Eastern shift day, YYYY-MM-DD. Booking days follow America/New_York. */
+function easternToday(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 }
 
 /** "Wed, Oct 1, 2026 · 3:30 PM EST" — how create_appointment writes it. */
@@ -548,7 +551,7 @@ export function AppointmentForm({
                 id="appt-booked"
                 type="date"
                 value={bookedOn}
-                max={localToday()}
+                max={easternToday()}
                 onChange={(e) => setBookedOn(e.target.value)}
               />
             </div>

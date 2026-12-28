@@ -303,22 +303,17 @@ export async function fetchRoomAliases(
 
 /**
  * Every pinned, undeleted message in a room, newest pin first — the pinned
- * banner needs pins older than the loaded window too. An ordinary query on
- * purpose: messages_select still applies each member's history cutoff, so
- * a pin from before someone joined stays hidden from them.
+ * banner needs pins older than the loaded window too. The RPC applies each
+ * member's history cutoff and drop-box visibility, so a pin from before
+ * someone joined, or someone else's drop-box post, stays hidden.
  */
 export async function fetchPinnedMessages(
   supabase: SupabaseClient,
   roomId: string,
 ): Promise<Message[]> {
-  const { data, error } = await supabase
-    .from("messages")
-    .select("*")
-    .eq("room_id", roomId)
-    .not("pinned_at", "is", null)
-    .is("deleted_at", null)
-    .order("pinned_at", { ascending: false })
-    .limit(100);
+  const { data, error } = await supabase.rpc("list_visible_room_pins", {
+    p_room: roomId,
+  });
   if (error) throw error;
   return (data ?? []) as Message[];
 }

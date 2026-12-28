@@ -41,14 +41,23 @@ fi
 "${SCP[@]}" "$BUNDLE" "$USER@$HOST:/tmp/$BUNDLE"
 
 "${SSH[@]}" "$USER@$HOST" "
-  set -e
+  set -euo pipefail
   cd $APP_DIR
-  # Keep the live .next until the new build succeeds. Building in place
-  # deleted CSS/JS under the running server and took the site down.
-  rm -rf src supabase scripts docs public ops
-  tar xzf /tmp/$BUNDLE -C $APP_DIR
+  # Unpack beside the live tree first. A failed extract must not delete
+  # the running source. The live .next stays until the new build succeeds.
+  rm -rf /tmp/crm-unpack
+  mkdir -p /tmp/crm-unpack
+  tar xzf /tmp/$BUNDLE -C /tmp/crm-unpack
   rm -f /tmp/$BUNDLE
-  npm ci --no-audit --no-fund 2>&1 | tail -1
+  if [ ! -d /tmp/crm-unpack/src ] || [ ! -d /tmp/crm-unpack/supabase ]; then
+    echo 'UNPACK FAILED — live source left in place'
+    rm -rf /tmp/crm-unpack
+    exit 1
+  fi
+  rm -rf src supabase scripts docs public ops
+  cp -a /tmp/crm-unpack/. $APP_DIR/
+  rm -rf /tmp/crm-unpack
+  npm ci --no-audit --no-fund
   rm -rf .next-build
   # Build beside the live tree. The running server keeps reading .next
   # until this build finishes and the directories are swapped.

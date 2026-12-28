@@ -565,11 +565,8 @@ export function ChatRoom({
 
   // Days are first grouped in the server's zone so the first paint matches
   // what the server sent, then in this computer's own zone (see grouping).
-  const [dayZone, setDayZone] = useState<string>(HYDRATION_TIME_ZONE);
-  useEffect(() => {
-    const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (own) setDayZone(own);
-  }, []);
+  // Keep day headers in the same zone as message times, including after load.
+  const dayZone = HYDRATION_TIME_ZONE;
   const visibleMessages = useMemo(() => {
     if (roomType !== "agent_workspace") {
       return messages.filter((m) => !(m.kind === "system" && m.deleted_at));
@@ -1002,8 +999,13 @@ export function ChatRoom({
       requestAnimationFrame(() => {
         el.scrollTop += el.scrollHeight - prevHeight;
       });
-    } catch {
+    } catch (err) {
       setOlder((o) => ({ ...o, loading: false }));
+      setError(
+        err && typeof err === "object" && "message" in err && typeof err.message === "string"
+          ? err.message
+          : "Could not load earlier messages.",
+      );
     }
   }, [messages, older.loading, supabase, roomId]);
 
@@ -1450,7 +1452,8 @@ export function ChatRoom({
       currentUserRole === "manager" ||
       currentUserRole === "assistant" ||
       currentUserRole === "agent" ||
-      currentUserRole === "under_agent");
+      currentUserRole === "under_agent" ||
+      currentUserRole === "leader");
   const showClock =
     roomType === "agent_workspace" &&
     (currentUserRole === "assistant" || currentUserRole === "manager");

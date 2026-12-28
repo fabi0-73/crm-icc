@@ -92,6 +92,7 @@ export function GlobalSearch() {
   const [busy, setBusy] = useState(false);
   const [people, setPeople] = useState<PersonHit[]>([]);
   const [messages, setMessages] = useState<MessageHit[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const runId = useRef(0);
 
   useEffect(() => {
@@ -124,6 +125,7 @@ export function GlobalSearch() {
     async (q: string) => {
       const mine = ++runId.current;
       setBusy(true);
+      setSearchError(null);
       try {
         const {
           data: { user },
@@ -172,6 +174,13 @@ export function GlobalSearch() {
           }),
         ]);
         if (runId.current !== mine) return;
+        const searchFailure = msgRes.error?.message || apptRes.error?.message || null;
+        setSearchError(searchFailure);
+        if (searchFailure) {
+          setPeople([]);
+          setMessages([]);
+          return;
+        }
 
         setPeople(
           ((peopleRes.data ?? []) as PersonHit[]).map((p) =>
@@ -288,6 +297,7 @@ export function GlobalSearch() {
     if (term.length < 2) {
       setPeople([]);
       setMessages([]);
+      setSearchError(null);
       return;
     }
     const t = setTimeout(() => void search(term), DEBOUNCE_MS);
@@ -443,7 +453,12 @@ export function GlobalSearch() {
                 Searching…
               </p>
             )}
-            {nothing && (
+            {searchError && !busy && (
+              <p className="px-3 py-8 text-center text-[13px] text-desk-danger-text">
+                {searchError}
+              </p>
+            )}
+            {nothing && !searchError && (
               <div className="px-3 py-8 text-center">
                 <UserRound className="mx-auto mb-2 size-5 text-muted" />
                 <p className="text-[13px] text-muted">

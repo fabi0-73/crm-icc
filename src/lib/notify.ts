@@ -338,17 +338,15 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
     return null;
   }
   try {
+    // Default scope is the script directory, "/", which is what this app needs.
+    // An explicit scope has been rejected on some iPhones.
     return await navigator.serviceWorker.register("/sw.js", {
-      scope: "/",
       updateViaCache: "none",
     });
   } catch {
-    // iPhone Safari sometimes fails the first script fetch. One retry
-    // is enough when the failure was transient.
     try {
       await new Promise((resolve) => setTimeout(resolve, 800));
       return await navigator.serviceWorker.register("/sw.js", {
-        scope: "/",
         updateViaCache: "none",
       });
     } catch {

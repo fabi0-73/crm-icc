@@ -78,6 +78,7 @@ export function RoomSearch({
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [hits, setHits] = useState<RoomSearchHit[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const runId = useRef(0);
 
   const term = query.trim();
@@ -95,8 +96,10 @@ export function RoomSearch({
         if (runId.current !== mine) return;
         if (error) {
           setHits([]);
+          setSearchError(error.message);
           return;
         }
+        setSearchError(null);
 
         const rows = (data ?? []) as {
           id: string;
@@ -150,6 +153,7 @@ export function RoomSearch({
     if (!open) return;
     if (term.length < 2) {
       setHits([]);
+      setSearchError(null);
       setBusy(false);
       return;
     }
@@ -251,7 +255,12 @@ export function RoomSearch({
                 Searching…
               </p>
             )}
-            {nothing && (
+            {searchError && !busy && (
+              <p className="px-3 py-8 text-center text-[13px] text-desk-danger-text">
+                {searchError}
+              </p>
+            )}
+            {nothing && !searchError && (
               <p className="px-3 py-8 text-center text-[13px] text-muted">
                 Nothing found for “{term}” in this group.
               </p>

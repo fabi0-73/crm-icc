@@ -120,7 +120,12 @@ export async function archiveAgent(
   const agentId = String(formData.get("agent_id") ?? "");
   if (!agentId) return { error: "Missing agent." };
 
-  const service = createServiceClient();
+  let service;
+  try {
+    service = createServiceClient();
+  } catch (e) {
+    return { error: friendlyAuthError((e as Error).message, "Server misconfigured.") };
+  }
   const { data: agent, error: fetchError } = await service
     .from("agents")
     .select("id, user_id, display_name")
@@ -136,14 +141,23 @@ export async function archiveAgent(
 
   if (error) return { error: error.message };
 
-  await service
+  const { error: profileError } = await service
     .from("profiles")
     .update({ is_active: false })
     .eq("id", agent.user_id);
+  if (profileError) {
+    await service.from("agents").update({ status: "active" }).eq("id", agentId);
+    return { error: profileError.message };
+  }
 
-  await service.auth.admin.updateUserById(agent.user_id, {
+  const { error: banError } = await service.auth.admin.updateUserById(agent.user_id, {
     ban_duration: "876000h",
   });
+  if (banError) {
+    await service.from("profiles").update({ is_active: true }).eq("id", agent.user_id);
+    await service.from("agents").update({ status: "active" }).eq("id", agentId);
+    return { error: `Could not archive: ${banError.message}` };
+  }
 
   // Archived agent accounts must not keep receiving Web Push.
   await service.from("push_subscriptions").delete().eq("user_id", agent.user_id);
@@ -304,7 +318,7 @@ export async function unarchiveAgent(
         .from("assignments")
         .update({ removed_at: null, removed_by: null, removal_reason: null })
         .eq("id", row.id);
-      if (reopenError) continue;
+      if (reopenError) return { error: reopenError.message };
       await service.from("room_members").upsert(
         {
           room_id: room.id,

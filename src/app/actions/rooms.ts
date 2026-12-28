@@ -70,6 +70,7 @@ export async function openDm(otherUserId: string): Promise<RoomActionResult> {
       "assistant",
       "agent",
       "under_agent",
+      "leader",
       "owner",
     ]);
     const { data: roomId, error } = await supabase.rpc("get_or_create_dm", {
@@ -327,7 +328,14 @@ export async function editMessage(
   if (!body) return { error: "Message cannot be empty." };
 
   try {
-    const { supabase } = await requireRole(["admin", "manager", "assistant"]);
+    const { supabase } = await requireRole([
+      "admin",
+      "manager",
+      "assistant",
+      "agent",
+      "under_agent",
+      "leader",
+    ]);
     const { error } = await supabase.rpc("edit_message", {
       p_id: id,
       p_body: body,
@@ -349,7 +357,14 @@ export async function deleteMessage(
   if (!id) return { error: "Missing message." };
 
   try {
-    const { supabase } = await requireRole(["admin", "manager", "assistant"]);
+    const { supabase } = await requireRole([
+      "admin",
+      "manager",
+      "assistant",
+      "agent",
+      "under_agent",
+      "leader",
+    ]);
     const { error } = await supabase.rpc("delete_message", { p_id: id });
     if (error) return { error: error.message };
   } catch (e) {

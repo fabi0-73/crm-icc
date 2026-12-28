@@ -4,10 +4,8 @@
  * Attachments already live in the attachment_* columns (plus extras in
  * metadata.attachments) and links live inside message bodies, so deriving
  * on read means: no migration, no backfill, all pre-existing history is
- * covered, and — most importantly — permissions are inherited exactly from
- * the messages_select RLS policy (membership, each member's
- * can_view_history_from cutoff, and the admin override). No permission
- * logic is duplicated here.
+ * covered. Visibility (membership, history cutoff, drop-box own-messages)
+ * is applied by list_visible_room_media, the same rules as chat history.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -96,9 +94,6 @@ export function messagesToMediaItems(messages: Message[]): MediaItem[] {
   return out;
 }
 
-const MEDIA_COLUMNS =
-  "id, room_id, sender_id, kind, body, attachment_path, attachment_name, attachment_size, attachment_mime, metadata, created_at, deleted_at, reply_to, edited_at";
-
 /**
  * Messages in this room that carry an attachment or contain a URL, newest
  * first. The `*` is PostgREST's ilike wildcard; it is a cheap prefilter and
@@ -111,16 +106,11 @@ export async function fetchRoomMedia(
   opts: { before?: string | null; limit?: number } = {},
 ): Promise<Message[]> {
   const limit = opts.limit ?? 200;
-  let q = supabase
-    .from("messages")
-    .select(MEDIA_COLUMNS)
-    .eq("room_id", roomId)
-    .is("deleted_at", null)
-    .or("attachment_path.not.is.null,body.ilike.*http*")
-    .order("created_at", { ascending: false })
-    .limit(limit);
-  if (opts.before) q = q.lt("created_at", opts.before);
-  const { data, error } = await q;
+  const { data, error } = await supabase.rpc("list_visible_room_media", {
+    p_room: roomId,
+    p_limit: limit,
+    p_before: opts.before ?? null,
+  });
   if (error) throw error;
   return (data ?? []) as Message[];
 }

@@ -130,7 +130,7 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (!user && !isPublic(pathname)) {
-    const next = encodeURIComponent(pathname);
+    const next = encodeURIComponent(pathname + request.nextUrl.search);
     const redirect = redirectWithCookies(request, `/login?next=${next}`, response);
     return noStoreDocument ? withNoStore(redirect) : redirect;
   }

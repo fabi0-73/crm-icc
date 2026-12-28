@@ -27,7 +27,7 @@ export async function savePushSubscription(): Promise<boolean> {
     } = await supabase.auth.getUser();
     if (!user) return false;
 
-    const { error } = await supabase.rpc("save_my_push_subscription", {
+    const payload = {
       p_endpoint: endpoint,
       p_p256dh: p256dh,
       p_auth: auth,
@@ -35,8 +35,11 @@ export async function savePushSubscription(): Promise<boolean> {
         typeof navigator !== "undefined"
           ? navigator.userAgent.slice(0, 300)
           : null,
-    });
-    return !error;
+    };
+    const first = await supabase.rpc("save_my_push_subscription", payload);
+    if (!first.error) return true;
+    const second = await supabase.rpc("save_my_push_subscription", payload);
+    return !second.error;
   } catch {
     return false;
   }
