@@ -15,13 +15,16 @@ export const getSessionUser = cache(async () => {
 export const getCurrentProfile = cache(async () => {
   const { supabase, user } = await getSessionUser();
   if (!user) return null;
-  const { data: profile } = await supabase
+  const { data: profile, error } = await supabase
     .from("profiles")
     .select(
       "id, full_name, role, is_active, created_at, avatar_url, public_name, contact_only_user_id",
     )
     .eq("id", user.id)
     .maybeSingle();
+  // A timed-out profile read is not a deactivated account. Callers must
+  // not sign the person out when the database is briefly unavailable.
+  if (error) throw new Error("Profile unavailable");
   if (!profile || !profile.is_active) return null;
   return { supabase, user, profile: profile as Profile };
 });
