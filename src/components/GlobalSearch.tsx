@@ -132,34 +132,23 @@ export function GlobalSearch() {
         } = await supabase.auth.getUser();
         if (!user) return;
 
-        const { data: me } = await supabase
-          .from("profiles")
-          .select("role, contact_only_user_id")
-          .eq("id", user.id)
-          .maybeSingle<{
-            role: Profile["role"];
-            contact_only_user_id: string | null;
-          }>();
-        const allowed: Profile["role"][] =
-          me?.role === "agent"
-            ? ["admin", "owner", "manager"]
-            : ["admin", "owner", "manager", "assistant", "agent", "under_agent"];
+        // Only people this account may direct message, so every hit opens.
+        const candidates = await supabase.rpc("list_dm_candidates");
+        const allowedIds = ((candidates.data ?? []) as { id: string }[]).map((c) => c.id);
 
         const pattern = `"%${q.replace(/["\\]/g, "\\$&")}%"`;
-        let peopleQuery = supabase
-          .from("profiles")
-          .select("id, full_name, public_name, role, phone")
-          .eq("is_active", true)
-          .in("role", allowed)
-          .neq("id", user.id)
-          .or(
-            `full_name.ilike.${pattern},public_name.ilike.${pattern},phone.ilike.${pattern}`,
-          )
-          .order("full_name")
-          .limit(MAX_PEOPLE);
-        if (me?.contact_only_user_id) {
-          peopleQuery = peopleQuery.eq("id", me.contact_only_user_id);
-        }
+        const peopleQuery = allowedIds.length
+          ? supabase
+              .from("profiles")
+              .select("id, full_name, public_name, role, phone")
+              .eq("is_active", true)
+              .in("id", allowedIds)
+              .or(
+                `full_name.ilike.${pattern},public_name.ilike.${pattern},phone.ilike.${pattern}`,
+              )
+              .order("full_name")
+              .limit(MAX_PEOPLE)
+          : Promise.resolve({ data: [] as PersonHit[], error: candidates.error });
         const [peopleRes, msgRes, apptRes] = await Promise.all([
           peopleQuery,
           // Full history via RLS — not limited to messages already on screen.
@@ -174,12 +163,12 @@ export function GlobalSearch() {
           }),
         ]);
         if (runId.current !== mine) return;
-        const searchFailure = msgRes.error?.message || apptRes.error?.message || null;
-        setSearchError(searchFailure);
-        if (searchFailure) {
-          setPeople([]);
-          setMessages([]);
-          return;
+        // Keep whatever did load. A failed message search must not hide
+        // the people who matched.
+        if (peopleRes.error) {
+          setSearchError("Could not load people. Try again.");
+        } else if (msgRes.error || apptRes.error) {
+          setSearchError("Some messages could not be loaded. Try again.");
         }
 
         setPeople(
@@ -321,6 +310,7 @@ export function GlobalSearch() {
     const res = await openDm(id);
     setBusy(false);
     if (res.roomId) go(`/rooms/${res.roomId}`);
+    else setSearchError(res.error ?? "Could not open the chat.");
   }
 
   const nothing =

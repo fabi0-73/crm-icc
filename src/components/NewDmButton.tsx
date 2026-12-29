@@ -78,7 +78,9 @@ export function NewDmButton({
     if (!open) return;
     const supabase = createClient();
     // Server returns only active accounts the caller may DM (0072).
-    void supabase.rpc("list_dm_candidates").then(({ data }) => {
+    setError(null);
+    void supabase.rpc("list_dm_candidates").then(({ data, error: loadError }) => {
+      if (loadError) setError("Could not load people. Close this and try again.");
       setStaff((data ?? []) as StaffRow[]);
     });
   }, [open]);
