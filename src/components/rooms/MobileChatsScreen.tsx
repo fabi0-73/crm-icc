@@ -29,13 +29,30 @@ function formatTime(iso: string | null) {
   if (!iso) return "";
   const d = new Date(iso);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const zone = "Europe/Tirane";
+  const day = (value: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(value);
+  if (day(d) === day(now)) {
+    return d.toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: zone,
+    });
   }
-  const weekAgo = new Date(now);
-  weekAgo.setDate(weekAgo.getDate() - 6);
-  if (d > weekAgo) return d.toLocaleDateString([], { weekday: "short" });
-  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  const weekAgo = new Date(now.getTime() - 6 * 86_400_000);
+  if (d > weekAgo) {
+    return d.toLocaleDateString("en-US", { weekday: "short", timeZone: zone });
+  }
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: zone,
+  });
 }
 
 function preview(room: MyRoom) {

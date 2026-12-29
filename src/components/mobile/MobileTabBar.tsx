@@ -12,14 +12,15 @@ import {
   ScrollText,
   UserCog,
 } from "lucide-react";
-import { signOut } from "@/app/actions/auth";
 import { useRooms } from "@/components/rooms/RoomsProvider";
+import { SignOutButton } from "@/components/SignOutButton";
 import { useIsOnline } from "@/components/presence/PresenceProvider";
 import { Avatar } from "@/components/Avatar";
 import { publicDisplayName } from "@/lib/display-name";
 import { PresenceDot } from "@/components/PresenceDot";
 import { AssistantStatusControl } from "@/components/AssistantStatusControl";
 import { AssistantStatusBoard } from "@/components/AssistantStatusBoard";
+import { OfficeClockButton } from "@/components/OfficeClockButton";
 import {
   Drawer,
   DrawerContent,
@@ -84,15 +85,15 @@ function TabButton({
       className="flex flex-1 flex-col items-center gap-0.5 pt-2 pb-1"
     >
       <span
-        className={`relative flex h-8 min-w-14 items-center justify-center rounded-full transition-colors ${
-          active ? "bg-brand-600 text-white" : "text-white/60"
+        className={`relative flex h-8 min-w-14 items-center justify-center rounded-[9px] transition-colors ${
+          active ? "bg-desk-accent text-desk-on-accent" : "text-desk-faint"
         }`}
       >
         {children}
       </span>
       <span
         className={`text-[11px] font-medium ${
-          active ? "text-white" : "text-white/60"
+          active ? "text-desk-text" : "text-desk-faint"
         }`}
       >
         {label}
@@ -122,7 +123,7 @@ export function MobileTabBar({ profile }: { profile: Profile }) {
   return (
     <>
       <nav
-        className="shrink-0 border-t border-white/10 bg-ink-grad pb-[env(safe-area-inset-bottom)] sm:hidden"
+        className="shrink-0 border-t border-desk-border bg-desk-footer pb-[env(safe-area-inset-bottom)] sm:hidden"
         aria-label="Primary"
       >
         <div className="flex items-stretch px-2">
@@ -133,7 +134,7 @@ export function MobileTabBar({ profile }: { profile: Profile }) {
           >
             <MessageCircle className="size-[22px]" strokeWidth={1.75} />
             {unread > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-brand-300 px-1 text-[10px] font-bold text-[#0a2e33] ring-2 ring-[#131519]">
+              <span className="absolute -top-1 -right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-desk-accent px-1 text-[10px] font-bold text-desk-on-accent ring-2 ring-desk-footer">
                 {unread > 99 ? "99+" : unread}
               </span>
             )}
@@ -170,29 +171,32 @@ export function MobileTabBar({ profile }: { profile: Profile }) {
             <Link
               href="/account"
               onClick={() => setYouOpen(false)}
-              className="-mx-2 flex items-center gap-3 rounded-2xl px-2 py-3 active:bg-mist"
+              className="-mx-2 flex items-center gap-3 rounded-[12px] px-2 py-3 active:bg-desk-hover"
             >
               <span className="relative shrink-0">
                 <Avatar name={publicDisplayName(profile)} userId={profile.id} />
                 <PresenceDot
                   online={selfOnline}
-                  className="absolute -bottom-0.5 -right-0.5 ring-2 ring-paper"
+                  className="absolute -bottom-0.5 -right-0.5 ring-2 ring-desk-panel"
                 />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] font-semibold text-ink">
+                <p className="truncate text-[15px] font-semibold text-desk-text">
                   {publicDisplayName(profile)}
                 </p>
-                <p className="text-[13px] text-muted">
+                <p className="text-[13px] text-desk-muted">
                   Account &amp; password
                 </p>
               </div>
-              <ChevronRight className="size-4 shrink-0 text-line-strong" />
+              <ChevronRight className="size-4 shrink-0 text-desk-faint" />
             </Link>
 
             {(profile.role === "assistant" || profile.role === "manager") && (
-              <div className="mt-2 rounded-2xl border border-line bg-paper p-3">
-                <p className="mb-2 text-[12px] font-medium text-muted">Your status</p>
+              <div className="mt-2 rounded-[12px] border border-desk-border bg-desk-panel p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-[12px] font-medium text-desk-muted">Your status</p>
+                  <OfficeClockButton />
+                </div>
                 <AssistantStatusControl />
               </div>
             )}
@@ -206,46 +210,41 @@ export function MobileTabBar({ profile }: { profile: Profile }) {
             )}
 
             {drawerNav.length > 0 && (
-              <div className="mt-1 overflow-hidden rounded-2xl border border-line bg-paper">
+              <div className="mt-1 overflow-hidden rounded-[12px] border border-desk-border bg-desk-panel">
                 {drawerNav.map((item, i) => (
                   <Link
                     key={item.href}
                     href={item.href}
                     onClick={() => setYouOpen(false)}
-                    className={`flex items-center gap-3 px-3.5 py-3 active:bg-mist ${
-                      i > 0 ? "border-t border-line" : ""
+                    className={`flex items-center gap-3 px-3.5 py-3 active:bg-desk-hover ${
+                      i > 0 ? "border-t border-desk-border" : ""
                     }`}
                   >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-secondary text-ink-soft">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-desk-soft text-desk-secondary">
                       <item.icon className="size-[18px]" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[15px] font-medium text-ink">
+                      <span className="block text-[15px] font-medium text-desk-text">
                         {item.label}
                       </span>
-                      <span className="block text-[12px] text-muted">
+                      <span className="block text-[12px] text-desk-muted">
                         {item.sub}
                       </span>
                     </span>
-                    <ChevronRight className="size-4 shrink-0 text-line-strong" />
+                    <ChevronRight className="size-4 shrink-0 text-desk-faint" />
                   </Link>
                 ))}
               </div>
             )}
 
-            <form action={signOut} className="mt-3">
-              <button
-                type="submit"
-                className="flex w-full items-center gap-3 rounded-2xl border border-line bg-paper px-3.5 py-3 text-left active:bg-mist"
-              >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-400">
-                  <LogOut className="size-[18px]" />
-                </span>
-                <span className="text-[15px] font-medium text-red-600 dark:text-red-400">
-                  Sign out
-                </span>
-              </button>
-            </form>
+            <SignOutButton className="mt-3 flex w-full items-center gap-3 rounded-[12px] border border-desk-border bg-desk-panel px-3.5 py-3 text-left active:bg-desk-hover disabled:opacity-50">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-desk-danger-soft text-desk-danger-text">
+                <LogOut className="size-[18px]" />
+              </span>
+              <span className="text-[15px] font-medium text-desk-danger-text">
+                Sign out
+              </span>
+            </SignOutButton>
           </div>
         </DrawerContent>
       </Drawer>

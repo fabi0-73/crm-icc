@@ -33,7 +33,7 @@ export function dayLabel(d: Date, now: Date, timeZone?: string): string {
   const key = dayKey(d, timeZone);
   if (key === dayKey(now, timeZone)) return "Today";
   if (key === dayKey(new Date(now.getTime() - 86_400_000), timeZone)) return "Yesterday";
-  return d.toLocaleDateString([], {
+  return d.toLocaleDateString("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",

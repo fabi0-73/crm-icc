@@ -161,6 +161,13 @@ export async function signUpAgent(
     return { error: memberError.message };
   }
 
+  try {
+    const { storeEncryptedPassword } = await import("@/lib/password-vault");
+    await storeEncryptedPassword(service, userId, password);
+  } catch {
+    // Auth account exists; vault is best-effort.
+  }
+
   await service.from("audit_logs").insert({
     actor_id: userId,
     action: "user.self_registered",

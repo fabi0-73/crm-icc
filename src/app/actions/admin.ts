@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { requireRole } from "@/lib/auth";
 import { hasAdminPowers } from "@/lib/roles";
 import { createServiceClient } from "@/lib/supabase/server";
@@ -12,6 +13,13 @@ import {
   USERNAME_HINT,
   usernameToEmail,
 } from "@/lib/username";
+import {
+  canResetUserPassword,
+  canViewUserPassword,
+  readDecryptedPassword,
+  storeEncryptedPassword,
+} from "@/lib/password-vault";
+import { isPasswordVaultConfigured } from "@/lib/password-crypto";
 import type { Role } from "@/lib/types";
 
 export type ActionState = {
@@ -19,6 +27,14 @@ export type ActionState = {
   success?: string;
   /** Shown exactly once after create/reset — never stored anywhere else. */
   credentials?: { username: string; password: string };
+};
+
+/** Reveal response — password is only returned after re-auth + ACL. */
+export type RevealPasswordState = {
+  error?: string;
+  password?: string;
+  /** Seconds the UI should keep the value visible. */
+  revealSeconds?: number;
 };
 
 /** What deleting an account would take with it. */
@@ -44,6 +60,90 @@ export type DeletionFootprint = {
 };
 
 const STAFF_ROLES: Role[] = ["admin", "manager", "assistant", "under_agent", "leader", "owner"];
+
+/**
+ * Re-open assignments closed when the account was archived, unless that
+ * assistant already has a live assignment to the same agent. Put them
+ * back in the agent workspace chat as well.
+ */
+async function restoreArchivedAssignments(
+  service: ReturnType<typeof createServiceClient>,
+  userId: string,
+) {
+  const { data: closed } = await service
+    .from("assignments")
+    .select("id, agent_id")
+    .eq("assistant_id", userId)
+    .eq("removal_reason", "Account archived")
+    .not("removed_at", "is", null);
+  if (!closed?.length) return null;
+
+  for (const row of closed) {
+    const { data: profile } = await service
+      .from("profiles")
+      .select("role")
+      .eq("id", userId)
+      .maybeSingle();
+    const { data: live } = await service
+      .from("assignments")
+      .select("id, agent_id")
+      .eq("assistant_id", userId)
+      .is("removed_at", null);
+    const liveRows = live ?? [];
+    if (liveRows.some((item) => item.agent_id === row.agent_id)) continue;
+    if (
+      (profile?.role === "under_agent" || profile?.role === "leader") &&
+      liveRows.length > 0
+    ) {
+      continue;
+    }
+
+    const { error } = await service
+      .from("assignments")
+      .update({ removed_at: null, removed_by: null, removal_reason: null })
+      .eq("id", row.id);
+    if (error) return error.message;
+
+    const { data: room } = await service
+      .from("rooms")
+      .select("id")
+      .eq("agent_id", row.agent_id)
+      .eq("type", "agent_workspace")
+      .maybeSingle();
+    if (!room) continue;
+    await service.from("room_members").upsert(
+      {
+        room_id: room.id,
+        user_id: userId,
+        can_view_history_from: null,
+      },
+      { onConflict: "room_id,user_id" },
+    );
+  }
+  return null;
+}
+
+/** Put an admin or owner back on every agent workspace. */
+async function addToAllAgentWorkspaces(
+  service: ReturnType<typeof createServiceClient>,
+  userId: string,
+  asRoomAdmin: boolean,
+) {
+  const { data: rooms } = await service
+    .from("rooms")
+    .select("id")
+    .eq("type", "agent_workspace");
+  if (!rooms?.length) return;
+  await service.from("room_members").upsert(
+    rooms.map((room) => ({
+      room_id: room.id,
+      user_id: userId,
+      role: asRoomAdmin ? "admin" : "member",
+      can_view_history_from: null,
+    })),
+    { onConflict: "room_id,user_id" },
+  );
+}
 
 export async function createUserAccount(
   _prev: ActionState,
@@ -111,6 +211,16 @@ export async function createUserAccount(
     return { error: profileError.message };
   }
 
+  try {
+    await storeEncryptedPassword(service, userId, password);
+  } catch {
+    // Auth account exists; vault is best-effort. Admin can reset later.
+  }
+
+  if (role === "admin" || role === "owner") {
+    await addToAllAgentWorkspaces(service, userId, role === "owner");
+  }
+
   await service.from("audit_logs").insert({
     actor_id: actor.id,
     action: "user.created",
@@ -132,7 +242,8 @@ export async function resetUserPassword(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const { profile: actor } = await requireRole(["admin"]);
+  // Admins/owners reset broadly; managers may reset assistants only.
+  const { profile: actor } = await requireRole(["admin", "manager"]);
   const userId = String(formData.get("user_id") ?? "");
   if (!userId) return { error: "Missing user." };
   if (userId === actor.id) {
@@ -150,6 +261,16 @@ export async function resetUserPassword(
     return { error: friendlyAuthError((e as Error).message, "Server misconfigured.") };
   }
 
+  const { data: targetProfile } = await service
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .maybeSingle();
+  if (!targetProfile) return { error: "User not found." };
+  if (!canResetUserPassword(actor.role, targetProfile.role as Role)) {
+    return { error: "You cannot reset this person's password." };
+  }
+
   const { data: target, error: fetchError } =
     await service.auth.admin.getUserById(userId);
   if (fetchError || !target.user) return { error: "User not found." };
@@ -160,6 +281,19 @@ export async function resetUserPassword(
   });
   if (error) return { error: error.message };
 
+  const { error: revokeError } = await service.rpc("revoke_user_sessions", {
+    p_user: userId,
+  });
+  if (revokeError) {
+    return { error: `Password was changed, but open sessions could not be ended: ${revokeError.message}` };
+  }
+
+  try {
+    await storeEncryptedPassword(service, userId, password);
+  } catch {
+    // Login was reset; vault write failed — still return credentials once.
+  }
+
   await service.from("audit_logs").insert({
     actor_id: actor.id,
     action: "user.password_reset",
@@ -168,6 +302,7 @@ export async function resetUserPassword(
     metadata: {},
   });
 
+  revalidatePath("/admin/users");
   return {
     success: "New password set — the old one stopped working. Share it now:",
     credentials: {
@@ -175,6 +310,117 @@ export async function resetUserPassword(
       password,
     },
   };
+}
+
+const REVEAL_WINDOW_MS = 15 * 60 * 1000;
+const REVEAL_MAX_PER_WINDOW = 10;
+const REVEAL_SECONDS = 30;
+
+/**
+ * Decrypt and return a vaulted password after the viewer re-enters their
+ * own password. Never included in the Users list payload.
+ */
+export async function revealUserPassword(
+  _prev: RevealPasswordState,
+  formData: FormData,
+): Promise<RevealPasswordState> {
+  const { profile: actor } = await requireRole(["admin", "manager"]);
+  const userId = String(formData.get("user_id") ?? "");
+  const confirmPassword = String(formData.get("confirm_password") ?? "");
+
+  if (!userId) return { error: "Missing user." };
+  if (!confirmPassword) {
+    return { error: "Enter your own password to confirm." };
+  }
+  if (!isPasswordVaultConfigured()) {
+    return {
+      error:
+        "Password viewing is not configured on this server yet. Reset the password instead.",
+    };
+  }
+
+  let service;
+  try {
+    service = createServiceClient();
+  } catch (e) {
+    return {
+      error: friendlyAuthError((e as Error).message, "Server misconfigured."),
+    };
+  }
+
+  const { data: target } = await service
+    .from("profiles")
+    .select("id, role, full_name, is_active, deletion_completed_at")
+    .eq("id", userId)
+    .maybeSingle();
+  if (!target || target.deletion_completed_at) {
+    return { error: "User not found." };
+  }
+  if (!canViewUserPassword(actor.role, target.role as Role)) {
+    return { error: "You cannot view this person's password." };
+  }
+
+  // Rate limit: count recent reveal *attempts* for this actor (no passwords).
+  const since = new Date(Date.now() - REVEAL_WINDOW_MS).toISOString();
+  const { count } = await service
+    .from("password_reveal_events")
+    .select("*", { count: "exact", head: true })
+    .eq("actor_id", actor.id)
+    .gte("created_at", since);
+  if ((count ?? 0) >= REVEAL_MAX_PER_WINDOW) {
+    return {
+      error: "Too many password reveals. Wait a few minutes and try again.",
+    };
+  }
+
+  // Count this attempt before re-auth so wrong passwords still rate-limit.
+  await service.from("password_reveal_events").insert({
+    actor_id: actor.id,
+  });
+
+  // Re-auth the viewer without touching their cookie session.
+  const { data: actorAuth } = await service.auth.admin.getUserById(actor.id);
+  const actorEmail = actorAuth.user?.email;
+  if (!actorEmail) return { error: "Could not verify your account." };
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anon) return { error: "Server misconfigured." };
+  const verifier = createSupabaseClient(url, anon, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const { error: authError } = await verifier.auth.signInWithPassword({
+    email: actorEmail,
+    password: confirmPassword,
+  });
+  if (authError) {
+    return { error: "Wrong password. Try again." };
+  }
+  await verifier.auth.signOut();
+
+  let plaintext: string | null;
+  try {
+    plaintext = await readDecryptedPassword(service, userId);
+  } catch {
+    return { error: "Could not read the stored password. Reset it instead." };
+  }
+  if (!plaintext) {
+    return {
+      error:
+        "No recoverable password yet. It will be saved the next time they sign in, or use Reset password now.",
+    };
+  }
+
+  // Audit only successful reveals (never log the password itself).
+  await service.from("audit_logs").insert({
+    actor_id: actor.id,
+    action: "user.password_revealed",
+    target_type: "profile",
+    target_id: userId,
+    metadata: {},
+  });
+
+  return { password: plaintext, revealSeconds: REVEAL_SECONDS };
 }
 
 export async function deactivateUser(
@@ -185,7 +431,7 @@ export async function deactivateUser(
   const userId = String(formData.get("user_id") ?? "");
 
   if (!userId) return { error: "Missing user." };
-  if (userId === actor.id) return { error: "You cannot deactivate yourself." };
+  if (userId === actor.id) return { error: "You cannot archive yourself." };
 
   let service;
   try {
@@ -209,14 +455,17 @@ export async function deactivateUser(
   });
   if (banError) {
     await service.from("profiles").update({ is_active: true }).eq("id", userId);
-    return { error: `Could not deactivate: ${banError.message}` };
+    return { error: `Could not archive: ${banError.message}` };
   }
 
   // Free under_agent / leader assignment slots and demote room-admin so
   // groups are not stuck with an inactive sole admin.
   await service
     .from("assignments")
-    .update({ removed_at: new Date().toISOString() })
+    .update({
+      removed_at: new Date().toISOString(),
+      removal_reason: "Account archived",
+    })
     .eq("assistant_id", userId)
     .is("removed_at", null);
 
@@ -225,6 +474,16 @@ export async function deactivateUser(
     .update({ role: "member" })
     .eq("user_id", userId)
     .eq("role", "admin");
+
+  // Stop lock-screen pushes for a closed account (login is already banned).
+  await service.from("push_subscriptions").delete().eq("user_id", userId);
+
+  const { error: clockError } = await service.rpc("clock_out_user_office", {
+    p_user: userId,
+  });
+  if (clockError) {
+    return { error: `Account archived, but Office clock-out failed: ${clockError.message}` };
+  }
 
   await service.from("audit_logs").insert({
     actor_id: actor.id,
@@ -235,7 +494,7 @@ export async function deactivateUser(
   });
 
   revalidatePath("/admin/users");
-  return { success: "User deactivated." };
+  return { success: "User archived." };
 }
 
 export async function reactivateUser(
@@ -287,6 +546,20 @@ export async function reactivateUser(
       })
       .eq("id", userId);
     return { error: `Could not reactivate: ${unbanError.message}` };
+  }
+
+  const { data: revived } = await service
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .maybeSingle();
+  if (revived?.role === "admin" || revived?.role === "owner") {
+    await addToAllAgentWorkspaces(service, userId, revived.role === "owner");
+  }
+
+  const assignmentError = await restoreArchivedAssignments(service, userId);
+  if (assignmentError) {
+    return { error: `Account is active, but an assignment could not be restored: ${assignmentError}` };
   }
 
   if (target?.deletion_requested_at) {
@@ -792,7 +1065,7 @@ export async function updateMyName(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
-  const { user } = await requireRole(["admin", "manager"]);
+  const { user } = await requireRole(["admin", "manager", "under_agent", "leader"]);
   const fullName = String(formData.get("full_name") ?? "").trim();
   if (!fullName) return { error: "Name cannot be empty." };
 
@@ -864,21 +1137,26 @@ export async function setAgentManagers(
     (r: { manager_id: string }) => r.manager_id,
   );
 
-  const { error: clearError } = await service
-    .from("agent_managers")
-    .delete()
-    .eq("agent_id", agentId);
-  if (clearError) return { error: clearError.message };
-
   if (managerIds.length > 0) {
-    const { error: insertError } = await service.from("agent_managers").insert(
+    const { error: insertError } = await service.from("agent_managers").upsert(
       managerIds.map((managerId) => ({
         agent_id: agentId,
         manager_id: managerId,
         assigned_by: user.id,
       })),
+      { onConflict: "agent_id,manager_id" },
     );
     if (insertError) return { error: insertError.message };
+  }
+
+  const removedIds = previousIds.filter((id) => !managerIds.includes(id));
+  if (removedIds.length > 0) {
+    const { error: clearError } = await service
+      .from("agent_managers")
+      .delete()
+      .eq("agent_id", agentId)
+      .in("manager_id", removedIds);
+    if (clearError) return { error: clearError.message };
   }
 
   // Keep agents.manager_id in sync with one of the managers (or null) so

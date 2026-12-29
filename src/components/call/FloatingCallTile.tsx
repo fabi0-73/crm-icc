@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "@/components/Avatar";
 import { useCall } from "@/components/call/CallProvider";
 import { useDuration } from "@/components/call/useDuration";
@@ -39,6 +39,7 @@ export function FloatingCallTile() {
     remoteHasVideo,
     connectedAt,
     groupPeers,
+    userRole,
     hangup,
     toggleMic,
     toggleCam,
@@ -135,18 +136,26 @@ export function FloatingCallTile() {
 
   const isGroup = Boolean(call?.group);
   // Group mini tile shows the first remote participant + a total-count badge.
-  const groupFirst = groupPeers[0] ?? null;
+  const canWatchScreens =
+    userRole === "admin" || userRole === "owner" || userRole === "manager";
+  const groupShown = useMemo(() => {
+    const sorted = [...groupPeers].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+    );
+    if (canWatchScreens) return sorted[0] ?? null;
+    return sorted.find((p) => !p.sharing) ?? null;
+  }, [groupPeers, canWatchScreens]);
 
   useEffect(() => {
     const el = groupVideoRef.current;
-    if (el && groupFirst?.stream) {
-      el.srcObject = groupFirst.stream;
+    if (el && groupShown?.stream) {
+      el.srcObject = groupShown.stream;
       void el.play().catch(() => undefined);
     }
     return () => {
       if (el) el.srcObject = null;
     };
-  }, [groupFirst?.stream]);
+  }, [groupShown?.stream]);
 
   // remoteHasVideo comes from the provider (recomputed from remote track
   // live/mute events, FIX C) so the tile drops back to the avatar instead
@@ -228,15 +237,15 @@ export function FloatingCallTile() {
               playsInline
               muted
               className={`h-full w-full bg-ink ${
-                groupFirst?.sharing ? "object-contain" : "object-cover"
-              } ${groupFirst?.hasVideo ? "" : "opacity-0"}`}
+                groupShown?.sharing ? "object-contain" : "object-cover"
+              } ${groupShown?.hasVideo ? "" : "opacity-0"}`}
             />
-            {(!groupFirst || !groupFirst.hasVideo) && (
+            {(!groupShown || !groupShown.hasVideo) && (
               <div className="absolute inset-0 flex items-center justify-center">
                 <Avatar
-                  name={groupFirst?.name ?? call.peerName}
+                  name={groupShown?.name ?? call.peerName}
                   size="md"
-                  userId={groupFirst?.id ?? call.peerId}
+                  userId={groupShown?.id ?? call.peerId}
                   className="relative"
                 />
               </div>

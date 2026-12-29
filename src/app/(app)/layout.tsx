@@ -42,7 +42,10 @@ export default async function AppLayout({
   // their workspace and any agent↔assistant DMs to navigate between, so they
   // get the same groups + direct-messages rail as staff (get_my_rooms is
   // membership-keyed, so it simply returns the rooms the agent belongs to).
-  const { data } = await supabase.rpc("get_my_rooms");
+  const { data, error: roomsError } = await supabase.rpc("get_my_rooms");
+  if (roomsError) {
+    throw new Error(roomsError.message);
+  }
   return (
     <ProfileAvatarsProvider
       initial={{ [profile.id]: profile.avatar_url ?? null }}

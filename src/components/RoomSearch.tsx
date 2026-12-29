@@ -21,13 +21,26 @@ export type RoomSearchHit = {
 function formatWhen(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const zone = "Europe/Tirane";
+  const day = (value: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(value);
+  if (day(d) === day(now)) {
+    return d.toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: zone,
+    });
   }
-  return d.toLocaleDateString([], {
+  return d.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "2-digit",
+    timeZone: zone,
   });
 }
 
@@ -65,6 +78,7 @@ export function RoomSearch({
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [hits, setHits] = useState<RoomSearchHit[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const runId = useRef(0);
 
   const term = query.trim();
@@ -74,23 +88,18 @@ export function RoomSearch({
       const mine = ++runId.current;
       setBusy(true);
       try {
-        const { data, error } = await supabase
-          .from("messages")
-          .select("id, sender_id, body, created_at, metadata")
-          .eq("room_id", roomId)
-          .is("deleted_at", null)
-          .neq("kind", "system")
-          .ilike(
-            "body",
-            `%${q.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`,
-          )
-          .order("created_at", { ascending: false })
-          .limit(MAX_RESULTS);
+        const { data, error } = await supabase.rpc("search_visible_messages", {
+          p_query: q,
+          p_room: roomId,
+          p_limit: MAX_RESULTS,
+        });
         if (runId.current !== mine) return;
         if (error) {
           setHits([]);
+          setSearchError(error.message);
           return;
         }
+        setSearchError(null);
 
         const rows = (data ?? []) as {
           id: string;
@@ -144,6 +153,7 @@ export function RoomSearch({
     if (!open) return;
     if (term.length < 2) {
       setHits([]);
+      setSearchError(null);
       setBusy(false);
       return;
     }
@@ -245,7 +255,12 @@ export function RoomSearch({
                 Searching…
               </p>
             )}
-            {nothing && (
+            {searchError && !busy && (
+              <p className="px-3 py-8 text-center text-[13px] text-desk-danger-text">
+                {searchError}
+              </p>
+            )}
+            {nothing && !searchError && (
               <p className="px-3 py-8 text-center text-[13px] text-muted">
                 Nothing found for “{term}” in this group.
               </p>

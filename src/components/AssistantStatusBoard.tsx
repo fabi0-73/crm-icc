@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import {
   formatMinutes,
@@ -17,31 +18,14 @@ type BreakRow = {
   break_minutes: number;
 };
 
-/** Shift day in Europe/Tirane (noon starts a new day) — matches private.shift_day. */
-function tiraneShiftDay(d = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Tirane",
+/** Eastern calendar day (America/New_York), midnight to midnight. */
+function easternCalendarDay(d = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(d);
-  const pick = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((p) => p.type === type)?.value ?? "";
-  let year = Number(pick("year"));
-  let month = Number(pick("month"));
-  let day = Number(pick("day"));
-  let hour = Number(pick("hour"));
-  if (hour === 24) hour = 0;
-  if (hour < 12) {
-    const prev = new Date(Date.UTC(year, month - 1, day));
-    prev.setUTCDate(prev.getUTCDate() - 1);
-    year = prev.getUTCFullYear();
-    month = prev.getUTCMonth() + 1;
-    day = prev.getUTCDate();
-  }
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }).format(d);
 }
 
 /**
@@ -51,10 +35,10 @@ function tiraneShiftDay(d = new Date()): string {
 export function AssistantStatusBoard({ dark = false }: { dark?: boolean }) {
   const { canView } = useAssistantStatuses();
   const supabase = useMemo(() => createClient(), []);
-  const [open, setOpen] = useState(true);
-  const [day, setDay] = useState(tiraneShiftDay);
+  const [open, setOpen] = useState(false);
+  const [day, setDay] = useState(easternCalendarDay);
   const [rows, setRows] = useState<BreakRow[]>([]);
-  const isToday = day === tiraneShiftDay();
+  const isToday = day === easternCalendarDay();
 
   const load = useCallback(async () => {
     if (!canView || !day) return;
@@ -74,11 +58,20 @@ export function AssistantStatusBoard({ dark = false }: { dark?: boolean }) {
 
   if (!canView) return null;
 
+  const summary =
+    rows.length === 0
+      ? isToday
+        ? "Nobody on break"
+        : "No breaks this day"
+      : isToday
+        ? `${rows.length} on break`
+        : `${rows.length} with break time`;
+
   const shell = dark
-    ? "mt-3 rounded-lg border border-white/10 bg-white/[0.04] p-2"
-    : "mt-3 rounded-xl border border-line bg-paper p-3";
-  const label = dark ? "text-white/70" : "text-ink";
-  const muted = dark ? "text-white/40" : "text-muted";
+    ? "mt-3 overflow-hidden rounded-xl border border-white/10 bg-white/[0.04]"
+    : "mt-3 overflow-hidden rounded-xl border border-line bg-paper";
+  const label = dark ? "text-white/85" : "text-ink";
+  const muted = dark ? "text-white/45" : "text-muted";
   const rowText = dark ? "text-white/80" : "text-ink";
   const empty = dark ? "text-white/35" : "text-muted";
   const input = dark
@@ -90,14 +83,34 @@ export function AssistantStatusBoard({ dark = false }: { dark?: boolean }) {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`flex w-full items-center justify-between gap-2 text-left text-[12px] font-semibold ${label}`}
+        aria-expanded={open}
+        className={`flex w-full items-center gap-2 px-2.5 py-2 text-left text-[12.5px] font-semibold transition-colors ${label} ${
+          dark ? "hover:bg-white/[0.04]" : "hover:bg-mist"
+        }`}
       >
-        <span>Break</span>
-        <span className={muted}>{open ? "Hide" : "Show"}</span>
+        <span aria-hidden className="text-[14px] leading-none">
+          {STATUS_EMOJI.break}
+        </span>
+        <span className="min-w-0 flex-1 truncate">
+          Break
+          <span className={`font-medium ${muted}`}> · {summary}</span>
+        </span>
+        <ChevronDown
+          className={`size-3.5 shrink-0 opacity-60 transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+          aria-hidden
+        />
       </button>
       {open && (
-        <div className="mt-2 space-y-2">
-          <label className={`flex items-center justify-between gap-2 text-[11px] ${muted}`}>
+        <div
+          className={`space-y-2 border-t px-2.5 py-2 ${
+            dark ? "border-white/10" : "border-line"
+          }`}
+        >
+          <label
+            className={`flex items-center justify-between gap-2 text-[11px] ${muted}`}
+          >
             Day
             <input
               type="date"
@@ -108,9 +121,7 @@ export function AssistantStatusBoard({ dark = false }: { dark?: boolean }) {
             />
           </label>
           {rows.length === 0 ? (
-            <p className={`px-1 py-1 text-[12px] ${empty}`}>
-              {isToday ? "Nobody on break" : "No breaks this day"}
-            </p>
+            <p className={`px-1 py-1 text-[12px] ${empty}`}>{summary}</p>
           ) : (
             <ul className="space-y-0.5">
               {rows.map((r) => {

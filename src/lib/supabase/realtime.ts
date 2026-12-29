@@ -225,18 +225,13 @@ export async function fetchMessagesSince(
   after: string | null,
   limit = 100,
 ): Promise<Message[]> {
-  let query = supabase
-    .from("messages")
-    .select("*")
-    .eq("room_id", roomId)
-    .order("created_at", { ascending: true })
-    .limit(limit);
-
-  if (after) {
-    query = query.gte("created_at", after);
-  }
-
-  const { data, error } = await query;
+  const { data, error } = await supabase.rpc("list_visible_room_messages", {
+    p_room: roomId,
+    p_limit: limit,
+    p_before: null,
+    p_after: after,
+    p_alive_only: false,
+  });
   if (error) throw error;
   return (data ?? []) as Message[];
 }
@@ -308,22 +303,17 @@ export async function fetchRoomAliases(
 
 /**
  * Every pinned, undeleted message in a room, newest pin first — the pinned
- * banner needs pins older than the loaded window too. An ordinary query on
- * purpose: messages_select still applies each member's history cutoff, so
- * a pin from before someone joined stays hidden from them.
+ * banner needs pins older than the loaded window too. The RPC applies each
+ * member's history cutoff and drop-box visibility, so a pin from before
+ * someone joined, or someone else's drop-box post, stays hidden.
  */
 export async function fetchPinnedMessages(
   supabase: SupabaseClient,
   roomId: string,
 ): Promise<Message[]> {
-  const { data, error } = await supabase
-    .from("messages")
-    .select("*")
-    .eq("room_id", roomId)
-    .not("pinned_at", "is", null)
-    .is("deleted_at", null)
-    .order("pinned_at", { ascending: false })
-    .limit(100);
+  const { data, error } = await supabase.rpc("list_visible_room_pins", {
+    p_room: roomId,
+  });
   if (error) throw error;
   return (data ?? []) as Message[];
 }
@@ -335,15 +325,13 @@ export async function fetchMessagesBefore(
   before: string,
   limit = 50,
 ): Promise<Message[]> {
-  const { data, error } = await supabase
-    .from("messages")
-    .select("*")
-    .eq("room_id", roomId)
-    .is("deleted_at", null)
-    .lt("created_at", before)
-    .order("created_at", { ascending: false })
-    .limit(limit);
-
+  const { data, error } = await supabase.rpc("list_visible_room_messages", {
+    p_room: roomId,
+    p_limit: limit,
+    p_before: before,
+    p_after: null,
+    p_alive_only: true,
+  });
   if (error) throw error;
   return ((data ?? []) as Message[]).reverse();
 }
@@ -353,14 +341,13 @@ export async function fetchRecentMessages(
   roomId: string,
   limit = 80,
 ): Promise<Message[]> {
-  const { data, error } = await supabase
-    .from("messages")
-    .select("*")
-    .eq("room_id", roomId)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false })
-    .limit(limit);
-
+  const { data, error } = await supabase.rpc("list_visible_room_messages", {
+    p_room: roomId,
+    p_limit: limit,
+    p_before: null,
+    p_after: null,
+    p_alive_only: true,
+  });
   if (error) throw error;
   return ((data ?? []) as Message[]).reverse();
 }

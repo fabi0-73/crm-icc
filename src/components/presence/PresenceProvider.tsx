@@ -10,10 +10,7 @@ import {
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { ensureRealtimeAuth } from "@/lib/supabase/realtime";
-import {
-  beatStatusTab,
-  maybeBeaconOffWork,
-} from "@/lib/assistant-offline";
+import { beatStatusTab, leaveStatusTab } from "@/lib/assistant-offline";
 import type { Role } from "@/lib/types";
 
 const PresenceContext = createContext<ReadonlySet<string>>(new Set());
@@ -25,13 +22,11 @@ const PresenceContext = createContext<ReadonlySet<string>>(new Set());
  */
 const HEARTBEAT_MS = 25_000;
 const REJOIN_MS = 1_500;
-const TAB_BEAT_MS = 8_000;
 
 /** One presence channel per tab; presence key = userId collapses a
  *  user's multiple tabs into a single online entry. */
 export function PresenceProvider({
   userId,
-  role,
   children,
 }: {
   userId: string;
@@ -40,19 +35,29 @@ export function PresenceProvider({
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [online, setOnline] = useState<ReadonlySet<string>>(new Set());
-  const canAutoOffWork = role === "assistant" || role === "manager";
 
   useEffect(() => {
     let channel: RealtimeChannel | null = null;
     let cancelled = false;
     let heartbeat: ReturnType<typeof setInterval> | null = null;
-    let tabBeat: ReturnType<typeof setInterval> | null = null;
     let rejoinTimer: ReturnType<typeof setTimeout> | null = null;
     let joining = false;
-    const tabId =
-      typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `tab-${Math.random().toString(36).slice(2)}`;
+    const tabId = crypto.randomUUID();
+    beatStatusTab(tabId);
+    const touchClock = () => {
+      void fetch("/api/clock-presence", {
+        method: "POST",
+        credentials: "include",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      }).catch(() => undefined);
+    };
+    touchClock();
+    const tabBeat = setInterval(() => {
+      beatStatusTab(tabId);
+      touchClock();
+    }, 10_000);
 
     const syncOnline = () => {
       if (!channel) return;
@@ -144,42 +149,36 @@ export function PresenceProvider({
 
     void join();
 
-    if (canAutoOffWork) {
-      beatStatusTab(tabId);
-      tabBeat = setInterval(() => beatStatusTab(tabId), TAB_BEAT_MS);
-    }
-
     // Backgrounding must NOT untrack. Coming back to the window (or the
     // network) re-asserts presence immediately; the heartbeat covers the
     // time spent minimized. If a pagehide looked like an unload but the
     // document survived (iOS), the channel is gone and we rejoin.
+    // Working / Break / Off Work is only changed by the status buttons.
+    // touchClock clears a fresh pending close after a short app-switch.
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      if (canAutoOffWork) beatStatusTab(tabId);
+      touchClock();
       if (channel) void trackSelf();
       else void join();
     };
     const onOnline = () => {
+      touchClock();
       void trackSelf();
       scheduleRejoin();
     };
     const onFocus = () => {
+      touchClock();
       void trackSelf();
     };
 
-    // Closing the tab / quitting the Windows app: leave right away so
-    // others go offline without waiting for the socket timeout.
+    // Closing the tab / quitting the Windows app: leave presence right away
+    // so others go offline without waiting for the socket timeout.
     // iOS also fires pagehide when freezing the page into bfcache
     // (event.persisted). That is not an unload — keep the channel.
-    // Off Work only when this was the last CRM tab (multi-tab safe).
+    // Clock stays open until a manual Clocked out! — never auto-out here.
     const onPageHide = (event: PageTransitionEvent) => {
       if (event.persisted) return;
       stopHeartbeat();
-      if (tabBeat != null) {
-        clearInterval(tabBeat);
-        tabBeat = null;
-      }
-      if (canAutoOffWork) maybeBeaconOffWork(tabId);
       if (rejoinTimer != null) {
         clearTimeout(rejoinTimer);
         rejoinTimer = null;
@@ -187,10 +186,11 @@ export function PresenceProvider({
       const ch = channel;
       channel = null;
       leaveChannel(ch);
+      leaveStatusTab(tabId);
     };
 
     const onPageShow = () => {
-      if (canAutoOffWork) beatStatusTab(tabId);
+      touchClock();
       if (channel) void trackSelf();
       else void join();
     };
@@ -209,22 +209,13 @@ export function PresenceProvider({
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       stopHeartbeat();
-      if (tabBeat != null) clearInterval(tabBeat);
+      clearInterval(tabBeat);
       if (rejoinTimer != null) clearTimeout(rejoinTimer);
-      // Soft leave (SPA remount): do not Off Work — only pagehide does.
-      if (canAutoOffWork) {
-        try {
-          // Keep tab map honest without beaconing on React remount.
-          beatStatusTab(tabId);
-        } catch {
-          /* ignore */
-        }
-      }
       const ch = channel;
       channel = null;
       if (ch) void supabase.removeChannel(ch);
     };
-  }, [supabase, userId, canAutoOffWork]);
+  }, [supabase, userId]);
 
   return (
     <PresenceContext.Provider value={online}>

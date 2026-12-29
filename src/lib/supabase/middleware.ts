@@ -6,6 +6,22 @@ import { sitePath } from "@/lib/site-url";
 // here: it runs with the (still valid) session it is about to clear.
 const PUBLIC_PATHS = ["/login", "/privacy", "/signup"];
 
+function hasSessionCookie(request: NextRequest) {
+  return request.cookies
+    .getAll()
+    .some(
+      (cookie) =>
+        cookie.name.startsWith("sb-") || cookie.name.includes("auth-token"),
+    );
+}
+
+function authCheckUnavailable(error: { message: string; status?: number; name?: string } | null) {
+  if (!error) return false;
+  if (error.name === "AuthRetryableFetchError") return true;
+  const status = error.status ?? 0;
+  return status >= 500 || status === 429;
+}
+
 function isPublic(pathname: string) {
   // Bare "/" must be public too: PWABuilder's Windows packager loads the
   // site root and fails icon detection if that URL 307s to /login.
@@ -112,10 +128,56 @@ export async function updateSession(request: NextRequest) {
 
   const {
     data: { user },
+    error: authError,
   } = await supabase.auth.getUser();
 
+  // A timed-out sign-in check is not a logout. Keep the cookies and let
+  // the caller retry, so a short overload does not bounce people to login.
+  if (
+    !user &&
+    !isPublic(pathname) &&
+    pathname !== "/auth/signout" &&
+    hasSessionCookie(request) &&
+    authCheckUnavailable(authError)
+  ) {
+    const page = pathname.startsWith("/api/") || request.method !== "GET"
+      ? "Sign-in check timed out. Try again."
+      : '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="3"><body style="background:#14171f;color:#e8ecf2;font-family:system-ui;display:grid;place-items:center;height:90vh">Reconnecting to ICC Desk…</body>';
+    const unavailable = new NextResponse(page, {
+      status: 503,
+      headers: {
+        "Retry-After": "3",
+        "Cache-Control": "no-store",
+        "Content-Type": page.startsWith("<") ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+      },
+    });
+    response.cookies.getAll().forEach(({ name, value, ...options }) => {
+      unavailable.cookies.set(name, value, options);
+    });
+    return unavailable;
+  }
+
+  // A refresh token the browser can no longer use must not stay in the
+  // cookie jar, or every request retries the same failed refresh.
+  if (
+    !user &&
+    authError &&
+    /refresh token/i.test(authError.message)
+  ) {
+    for (const cookie of request.cookies.getAll()) {
+      if (cookie.name.startsWith("sb-") || cookie.name.includes("auth-token")) {
+        response.cookies.set(cookie.name, "", { path: "/", maxAge: 0 });
+      }
+    }
+  }
+
   if (!user && !isPublic(pathname)) {
-    const next = encodeURIComponent(pathname);
+    // Background clock calls must not turn into a login page. A login
+    // redirect here stored /api/clock-presence as the post-login path.
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "signed out" }, { status: 401 });
+    }
+    const next = encodeURIComponent(pathname + request.nextUrl.search);
     const redirect = redirectWithCookies(request, `/login?next=${next}`, response);
     return noStoreDocument ? withNoStore(redirect) : redirect;
   }

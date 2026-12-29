@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { ClipboardList, Pencil, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Input, Label, Textarea } from "@/components/ui/Field";
@@ -50,6 +51,7 @@ export function ReportForm({
   const [busy, setBusy] = useState(false);
   const [loadingEdit, setLoadingEdit] = useState(editing);
   const [error, setError] = useState<string | null>(null);
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     if (!editMessageId) return;
@@ -76,11 +78,17 @@ export function ReportForm({
   }, [supabase, editMessageId]);
 
   useEffect(() => {
+    setMounted(true);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
   }, [onClose]);
 
   const submit = (e: React.FormEvent) => {
@@ -113,32 +121,34 @@ export function ReportForm({
     onClose();
   };
 
-  return (
+  if (!mounted) return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/60 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[110] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <form
         onSubmit={submit}
-        className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-paper p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl"
+        className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-[14px] bg-desk-panel p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:rounded-[14px]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="report-title"
       >
         <div className="mb-4 flex items-center gap-2.5">
-          <span className="flex size-9 items-center justify-center rounded-full bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-300">
+          <span className="flex size-9 items-center justify-center rounded-full bg-desk-accent-soft text-desk-accent-text">
             <ClipboardList className="size-[18px]" />
           </span>
-          <h2 id="report-title" className="flex-1 text-[17px] font-semibold text-ink">
+          <h2 id="report-title" className="flex-1 text-[17px] font-semibold text-desk-text">
             {reviewing ? "Preview" : editing ? "Edit report" : "New report"}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex size-8 items-center justify-center rounded-full text-muted hover:bg-mist hover:text-ink"
+            className="flex size-8 items-center justify-center rounded-full text-desk-muted hover:bg-desk-hover hover:text-desk-text"
           >
             <X className="size-[18px]" />
           </button>
@@ -146,23 +156,23 @@ export function ReportForm({
 
         {reviewing ? (
           <div>
-            <p className="mb-2.5 text-[13px] text-muted">
+            <p className="mb-2.5 text-[13px] text-desk-muted">
               {editing
                 ? "Check it before the change is saved."
                 : "Check it before it goes to the group."}
             </p>
-            <dl className="divide-y divide-line rounded-xl border border-line bg-mist/40 text-[14px]">
+            <dl className="divide-y divide-desk-border rounded-xl border border-desk-border bg-desk-alt text-[14px]">
               {FIELDS.map((f) => (
                 <div key={f.key} className="flex gap-3 px-3.5 py-2.5">
-                  <dt className="w-32 shrink-0 text-muted">{f.label}</dt>
-                  <dd className="min-w-0 flex-1 font-medium tabular-nums text-ink">
+                  <dt className="w-32 shrink-0 text-desk-muted">{f.label}</dt>
+                  <dd className="min-w-0 flex-1 font-medium tabular-nums text-desk-text">
                     {Number(values[f.key])}
                   </dd>
                 </div>
               ))}
               <div className="flex gap-3 px-3.5 py-2.5">
-                <dt className="w-32 shrink-0 text-muted">Comments</dt>
-                <dd className="min-w-0 flex-1 whitespace-pre-wrap break-words font-medium text-ink">
+                <dt className="w-32 shrink-0 text-desk-muted">Comments</dt>
+                <dd className="min-w-0 flex-1 whitespace-pre-wrap break-words font-medium text-desk-text">
                   {comments.trim() || "—"}
                 </dd>
               </div>
@@ -191,7 +201,7 @@ export function ReportForm({
             ))}
             <div className="col-span-2 sm:col-span-3">
               <Label htmlFor="report-comments">
-                Comments <span className="font-normal text-muted">(optional)</span>
+                Comments <span className="font-normal text-desk-muted">(optional)</span>
               </Label>
               <Textarea
                 id="report-comments"
@@ -219,7 +229,7 @@ export function ReportForm({
                 type="button"
                 onClick={() => setReviewing(false)}
                 disabled={busy}
-                className="flex h-10 items-center gap-1.5 rounded-full px-4 text-[14px] font-medium text-ink hover:bg-mist disabled:opacity-50"
+                className="flex h-10 items-center gap-1.5 rounded-[9px] px-4 text-[14px] font-medium text-desk-text hover:bg-desk-hover disabled:opacity-50"
               >
                 <Pencil className="size-4" />
                 Edit
@@ -229,7 +239,7 @@ export function ReportForm({
                 autoFocus
                 onClick={() => void confirm()}
                 disabled={busy}
-                className="h-10 rounded-full bg-brand-600 px-5 text-[14px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                className="h-10 rounded-[9px] bg-desk-accent px-5 text-[14px] font-semibold text-desk-on-accent hover:brightness-110 disabled:opacity-50"
               >
                 {busy
                   ? editing
@@ -245,14 +255,14 @@ export function ReportForm({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-10 rounded-full px-4 text-[14px] font-medium text-muted hover:bg-mist hover:text-ink"
+                className="h-10 rounded-[9px] px-4 text-[14px] font-medium text-desk-muted hover:bg-desk-hover hover:text-desk-text"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={loadingEdit}
-                className="h-10 rounded-full bg-brand-600 px-5 text-[14px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                className="h-10 rounded-[9px] bg-desk-accent px-5 text-[14px] font-semibold text-desk-on-accent hover:brightness-110 disabled:opacity-50"
               >
                 Review
               </button>
@@ -260,6 +270,7 @@ export function ReportForm({
           )}
         </div>
       </form>
-    </div>
+    </div>,
+    document.body,
   );
 }

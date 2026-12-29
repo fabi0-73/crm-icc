@@ -35,10 +35,27 @@ type MessageHit = {
 function formatWhen(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const zone = "Europe/Tirane";
+  const day = (value: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(value);
+  if (day(d) === day(now)) {
+    return d.toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: zone,
+    });
   }
-  return d.toLocaleDateString([], { month: "short", day: "numeric", year: "2-digit" });
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "2-digit",
+    timeZone: zone,
+  });
 }
 
 /** Excerpt around the first match, so a long message shows the relevant bit. */
@@ -75,6 +92,7 @@ export function GlobalSearch() {
   const [busy, setBusy] = useState(false);
   const [people, setPeople] = useState<PersonHit[]>([]);
   const [messages, setMessages] = useState<MessageHit[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const runId = useRef(0);
 
   useEffect(() => {
@@ -107,54 +125,37 @@ export function GlobalSearch() {
     async (q: string) => {
       const mine = ++runId.current;
       setBusy(true);
+      setSearchError(null);
       try {
         const {
           data: { user },
         } = await supabase.auth.getUser();
         if (!user) return;
 
-        const { data: me } = await supabase
-          .from("profiles")
-          .select("role, contact_only_user_id")
-          .eq("id", user.id)
-          .maybeSingle<{
-            role: Profile["role"];
-            contact_only_user_id: string | null;
-          }>();
-        const allowed: Profile["role"][] =
-          me?.role === "agent"
-            ? ["admin", "owner", "manager"]
-            : ["admin", "owner", "manager", "assistant", "agent", "under_agent"];
+        // Only people this account may direct message, so every hit opens.
+        const candidates = await supabase.rpc("list_dm_candidates");
+        const allowedIds = ((candidates.data ?? []) as { id: string }[]).map((c) => c.id);
 
         const pattern = `"%${q.replace(/["\\]/g, "\\$&")}%"`;
-        let peopleQuery = supabase
-          .from("profiles")
-          .select("id, full_name, public_name, role, phone")
-          .eq("is_active", true)
-          .in("role", allowed)
-          .neq("id", user.id)
-          .or(
-            `full_name.ilike.${pattern},public_name.ilike.${pattern},phone.ilike.${pattern}`,
-          )
-          .order("full_name")
-          .limit(MAX_PEOPLE);
-        if (me?.contact_only_user_id) {
-          peopleQuery = peopleQuery.eq("id", me.contact_only_user_id);
-        }
+        const peopleQuery = allowedIds.length
+          ? supabase
+              .from("profiles")
+              .select("id, full_name, public_name, role, phone")
+              .eq("is_active", true)
+              .in("id", allowedIds)
+              .or(
+                `full_name.ilike.${pattern},public_name.ilike.${pattern},phone.ilike.${pattern}`,
+              )
+              .order("full_name")
+              .limit(MAX_PEOPLE)
+          : Promise.resolve({ data: [] as PersonHit[], error: candidates.error });
         const [peopleRes, msgRes, apptRes] = await Promise.all([
           peopleQuery,
           // Full history via RLS — not limited to messages already on screen.
-          supabase
-            .from("messages")
-            .select("id, room_id, sender_id, body, created_at")
-            .is("deleted_at", null)
-            .neq("kind", "system")
-            .ilike(
-              "body",
-              `%${q.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`,
-            )
-            .order("created_at", { ascending: false })
-            .limit(MAX_MESSAGES),
+          supabase.rpc("search_visible_messages", {
+            p_query: q,
+            p_limit: MAX_MESSAGES,
+          }),
           // Appointment rows (client / phone / policy) → linked chat messages.
           supabase.rpc("search_appointments_for_desk", {
             p_query: q,
@@ -162,6 +163,13 @@ export function GlobalSearch() {
           }),
         ]);
         if (runId.current !== mine) return;
+        // Keep whatever did load. A failed message search must not hide
+        // the people who matched.
+        if (peopleRes.error) {
+          setSearchError("Could not load people. Try again.");
+        } else if (msgRes.error || apptRes.error) {
+          setSearchError("Some messages could not be loaded. Try again.");
+        }
 
         setPeople(
           ((peopleRes.data ?? []) as PersonHit[]).map((p) =>
@@ -278,6 +286,7 @@ export function GlobalSearch() {
     if (term.length < 2) {
       setPeople([]);
       setMessages([]);
+      setSearchError(null);
       return;
     }
     const t = setTimeout(() => void search(term), DEBOUNCE_MS);
@@ -301,6 +310,7 @@ export function GlobalSearch() {
     const res = await openDm(id);
     setBusy(false);
     if (res.roomId) go(`/rooms/${res.roomId}`);
+    else setSearchError(res.error ?? "Could not open the chat.");
   }
 
   const nothing =
@@ -433,7 +443,12 @@ export function GlobalSearch() {
                 Searching…
               </p>
             )}
-            {nothing && (
+            {searchError && !busy && (
+              <p className="px-3 py-8 text-center text-[13px] text-desk-danger-text">
+                {searchError}
+              </p>
+            )}
+            {nothing && !searchError && (
               <div className="px-3 py-8 text-center">
                 <UserRound className="mx-auto mb-2 size-5 text-muted" />
                 <p className="text-[13px] text-muted">

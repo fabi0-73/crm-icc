@@ -2,6 +2,10 @@ import type { NextConfig } from "next";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 
+// Parent folder also has a package-lock.json; pin tracing to this app so
+// Next does not treat ../ as the workspace root (breaks HMR / SSR sync).
+const appRoot = __dirname;
+
 // One id per build, served by /api/version so an open tab can notice a newer
 // deploy and update itself (components/UpdateWatcher).
 //
@@ -43,6 +47,10 @@ try {
 const assetPrefix = `/b/${buildId}`;
 
 const nextConfig: NextConfig = {
+  // Deploy builds into .next-build while the live server keeps serving .next.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
+  // Keep file tracing inside crm-icc/crm-icc (not the parent crm-icc/).
+  outputFileTracingRoot: appRoot,
   env: { APP_BUILD_ID: buildId },
   assetPrefix,
   // web-push relies on Node built-ins and dynamic requires — keep it external
@@ -56,7 +64,7 @@ const nextConfig: NextConfig = {
       {
         source: "/sw.js",
         headers: [
-          { key: "Cache-Control", value: "public, max-age=0, must-revalidate" },
+          { key: "Cache-Control", value: "no-store, max-age=0, must-revalidate" },
           { key: "Service-Worker-Allowed", value: "/" },
           { key: "Content-Type", value: "application/javascript; charset=utf-8" },
         ],
@@ -94,6 +102,13 @@ const nextConfig: NextConfig = {
         headers: [
           { key: "Access-Control-Allow-Origin", value: "*" },
           { key: "Cache-Control", value: "public, max-age=2592000" },
+        ],
+      },
+      // Versioned folder, so the emoji font stays cached across deploys.
+      {
+        source: "/fonts/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
         ],
       },
       {

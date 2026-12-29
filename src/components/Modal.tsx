@@ -2,17 +2,19 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { X } from "lucide-react";
 import {
   Drawer,
   DrawerContent,
   DrawerHeader,
   DrawerTitle,
 } from "@/components/uikit/drawer";
+import { cn } from "@/lib/utils";
 
 function useIsMobile() {
   const [mobile, setMobile] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 639px)");
+    const mq = window.matchMedia("(max-width: 767px)");
     const update = () => setMobile(mq.matches);
     update();
     mq.addEventListener("change", update);
@@ -24,14 +26,23 @@ function useIsMobile() {
 const FOCUSABLE =
   'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
-/** App dialog: swipeable bottom drawer on phones, centered panel on
- *  desktop. Same `title/open/onClose/children` contract everywhere. */
+const WIDTHS = {
+  sm: "max-w-[440px]",
+  md: "max-w-[560px]",
+  lg: "max-w-[700px]",
+} as const;
+
+/** App dialog: full-screen sheet on phones, centered desk modal on desktop. */
 export function Modal({
   title,
   open,
   onClose,
   children,
   wide = false,
+  subtitle,
+  tone = "default",
+  size,
+  footer,
 }: {
   title: string;
   open: boolean;
@@ -39,18 +50,26 @@ export function Modal({
   children: React.ReactNode;
   /** Wider desktop panel for tables / denser content. */
   wide?: boolean;
+  /** Optional muted line under the title. */
+  subtitle?: string;
+  /** Kept for call-site compat; desk modals are always dark. */
+  tone?: "default" | "dark";
+  size?: keyof typeof WIDTHS;
+  footer?: React.ReactNode;
 }) {
   const titleId = useId();
   const mobile = useIsMobile();
-  // Keep a stable callback so typing inside the dialog (parent re-renders
-  // with a fresh onClose) does not re-run the focus effect and steal caret.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  // Portal target. Until mounted this is null and the desktop branch
-  // renders nothing (the mobile Drawer portals itself), which is correct
-  // for SSR and the first paint.
   const [mounted, setMounted] = useState(false);
+  const previouslyFocused = useRef<HTMLElement | null>(null);
   useEffect(() => setMounted(true), []);
+
+  const widthClass = size
+    ? WIDTHS[size]
+    : wide
+      ? WIDTHS.lg
+      : WIDTHS.md;
 
   useEffect(() => {
     if (!open || mobile) return;
@@ -78,9 +97,12 @@ export function Modal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, mobile, titleId]);
 
-  // Focus once when the dialog opens — never again on parent re-renders.
   useEffect(() => {
     if (!open || mobile) return;
+    previouslyFocused.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     const raf = requestAnimationFrame(() => {
       const root = document.getElementById(titleId)?.closest('[role="dialog"]');
       if (!(root instanceof HTMLElement)) return;
@@ -89,12 +111,13 @@ export function Modal({
       );
       (preferred ?? root.querySelector<HTMLElement>(FOCUSABLE))?.focus();
     });
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      previouslyFocused.current?.focus?.();
+    };
   }, [open, mobile, titleId]);
 
   if (mobile) {
-    // Auto-height drawers + flex-1/min-h-0 collapse the body to 0 on iOS/
-    // Android. Size by content up to a tall max, then scroll.
     return (
       <Drawer
         open={open}
@@ -103,21 +126,23 @@ export function Modal({
         }}
         showSwipeHandle
       >
-        <DrawerContent className="bg-paper text-ink">
-          <DrawerHeader className="pb-2">
-            <DrawerTitle className="text-[16px] font-semibold text-ink">
+        <DrawerContent className="border-desk-border bg-desk-panel text-desk-text">
+          <DrawerHeader className="border-b border-desk-border pb-3">
+            <DrawerTitle className="text-[18px] font-bold text-desk-text">
               {title}
             </DrawerTitle>
+            {subtitle ? (
+              <p className="mt-0.5 text-[13px] text-desk-muted">{subtitle}</p>
+            ) : null}
           </DrawerHeader>
-          <div
-            className={`overflow-y-auto overscroll-contain px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] ${
-              wide
-                ? "max-h-[min(85dvh,calc(var(--vvh,100dvh)-5rem))]"
-                : "max-h-[min(70dvh,calc(var(--vvh,100dvh)-8rem))]"
-            }`}
-          >
-            {children}
+          <div className="overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] max-h-[min(85dvh,calc(var(--vvh,100dvh)-5rem))]">
+            <div className="space-y-4">{children}</div>
           </div>
+          {footer ? (
+            <div className="sticky bottom-0 flex justify-end gap-2 border-t border-desk-border bg-desk-alt px-4 py-3">
+              {footer}
+            </div>
+          ) : null}
         </DrawerContent>
       </Drawer>
     );
@@ -125,40 +150,52 @@ export function Modal({
 
   if (!open || !mounted) return null;
 
-  // Portalled to <body>: rendered inline, the panel sat inside the
-  // sidebar's dark, `text-white` stacking context, so its contents drew
-  // white-on-white (the "invisible text" when creating a group) and the
-  // panel layered beneath fixed app overlays. At the body root it owns a
-  // clean context and inherits the app's default ink text colour.
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 text-ink">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 text-desk-text">
       <button
         type="button"
         aria-label="Close"
-        className="absolute inset-0 bg-ink/50 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/60"
         onClick={onClose}
       />
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`relative z-10 w-full rounded-2xl bg-paper shadow-lift max-h-[90dvh] overflow-y-auto ${
-          wide ? "max-w-3xl" : "max-w-md"
-        }`}
+        className={cn(
+          "relative z-10 flex w-full max-h-[90dvh] flex-col overflow-hidden rounded-[14px] border border-desk-border bg-desk-panel shadow-lift",
+          widthClass,
+        )}
       >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 id={titleId} className="text-[15px] font-semibold text-ink">
-            {title}
-          </h2>
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-desk-border px-6 py-4">
+          <div className="min-w-0">
+            <h2
+              id={titleId}
+              className="text-[18px] font-bold leading-tight text-desk-text"
+            >
+              {title}
+            </h2>
+            {subtitle ? (
+              <p className="mt-1 text-[13px] text-desk-muted">{subtitle}</p>
+            ) : null}
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md px-2 py-1 text-sm text-muted hover:bg-mist hover:text-ink"
+            aria-label="Close"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[9px] text-desk-muted transition-colors hover:bg-desk-hover hover:text-desk-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-desk-accent"
           >
-            Close
+            <X className="size-5" />
           </button>
         </div>
-        <div className="p-4">{children}</div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
+          {children}
+        </div>
+        {footer ? (
+          <div className="flex shrink-0 justify-end gap-2 border-t border-desk-border bg-desk-alt px-6 py-3">
+            {footer}
+          </div>
+        ) : null}
       </div>
     </div>,
     document.body,

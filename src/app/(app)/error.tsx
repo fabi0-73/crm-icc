@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import { reportClientError } from "@/lib/client-errors";
+import { isChunkLoadFailure, recoverFromChunkError, reportClientError } from "@/lib/client-errors";
 
 /** Without this, a thrown "Permission denied" (hand-typed /admin URL) or
  *  a transient query failure renders Next's raw crash screen. */
@@ -15,7 +15,9 @@ export default function AppError({
 }) {
   const denied = error.message === "Permission denied";
   useEffect(() => {
-    if (!denied) reportClientError(error, "page-error");
+    if (denied) return;
+    reportClientError(error, "page-error");
+    if (isChunkLoadFailure(error)) void recoverFromChunkError(error);
   }, [error, denied]);
 
   return (

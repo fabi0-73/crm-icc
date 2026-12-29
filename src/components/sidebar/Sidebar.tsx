@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut } from "@/app/actions/auth";
 import { useRooms } from "@/components/rooms/RoomsProvider";
+import { SignOutButton } from "@/components/SignOutButton";
 import { useIsOnline } from "@/components/presence/PresenceProvider";
 import { Avatar } from "@/components/Avatar";
 import { publicDisplayName } from "@/lib/display-name";
@@ -13,124 +13,141 @@ import { NewDmButton } from "@/components/NewDmButton";
 import { RoomInvitesBanner } from "@/components/RoomInvitesBanner";
 import { SignOutIcon } from "@/components/icons";
 import { roomEmoji } from "@/lib/room-emoji";
-import { BellOff, CalendarDays, Pin, PinOff, Search } from "lucide-react";
+import {
+  BellOff,
+  CalendarDays,
+  ClipboardList,
+  Clock3,
+  Pin,
+  Search,
+  Users,
+  UserSquare2,
+} from "lucide-react";
 import { AssistantStatusControl } from "@/components/AssistantStatusControl";
 import { AssistantStatusBoard } from "@/components/AssistantStatusBoard";
+import { OfficeClockButton } from "@/components/OfficeClockButton";
 import { useRoomMuted } from "@/lib/mutes";
 import { OPEN_SEARCH_EVENT } from "@/components/GlobalSearch";
 import { hasAdminPowers } from "@/lib/roles";
+import { Badge } from "@/components/desk";
 import type { MyRoom, Profile } from "@/lib/types";
 
-export const NAV: { href: string; label: string; roles: Profile["role"][] }[] = [
-  { href: "/agents", label: "Agents", roles: ["admin", "owner"] },
-  { href: "/admin/users", label: "Users", roles: ["admin", "owner", "manager"] },
-  { href: "/admin/clock", label: "Clock", roles: ["admin", "owner", "manager"] },
-  { href: "/admin/audit", label: "Audit", roles: ["admin", "owner", "manager"] },
+export const NAV: {
+  href: string;
+  label: string;
+  roles: Profile["role"][];
+  icon: React.ReactNode;
+}[] = [
+  {
+    href: "/agents",
+    label: "Agents",
+    roles: ["admin", "owner"],
+    icon: <UserSquare2 className="size-4" aria-hidden />,
+  },
+  {
+    href: "/admin/users",
+    label: "Users",
+    roles: ["admin", "owner", "manager"],
+    icon: <Users className="size-4" aria-hidden />,
+  },
+  {
+    href: "/admin/clock",
+    label: "Clock",
+    roles: ["admin", "owner", "manager"],
+    icon: <Clock3 className="size-4" aria-hidden />,
+  },
+  {
+    href: "/admin/audit",
+    label: "Audit",
+    roles: ["admin", "owner", "manager"],
+    icon: <ClipboardList className="size-4" aria-hidden />,
+  },
 ];
 
-function UnreadBadge({
-  count,
-  active,
-  muted,
-}: {
-  count: number;
-  active: boolean;
-  muted: boolean;
-}) {
-  if (count <= 0) return null;
-  return (
-    <span
-      className={`min-w-[1.1rem] shrink-0 rounded-full px-1.5 text-center text-[11px] font-semibold leading-[1.1rem] ${
-        active
-          ? "bg-white text-brand-700"
-          : muted
-            ? "bg-white/15 text-white/70"
-            : "bg-brand-500 text-white"
-      }`}
-    >
-      {count > 99 ? "99+" : count}
-    </span>
-  );
+function shortcutHint() {
+  return "Ctrl K";
 }
 
 function RoomRow({ room, active }: { room: MyRoom; active: boolean }) {
   const { setPinned } = useRooms();
   const online = useIsOnline(room.dm_other_user_id);
   const muted = useRoomMuted(room.room_id);
-  const canPin = true; // personal pin: any chat or group
   const pinned = Boolean(room.pinned_at);
-  // A muted chat still counts unread, just without drawing attention.
   const unread = room.unread_count > 0 && !muted;
   return (
     <Link
       href={`/rooms/${room.room_id}`}
-      className={`flex items-center gap-2 rounded-lg px-2 py-2 text-[13.5px] transition-colors ${
+      className={`group flex h-11 items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] leading-snug transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-desk-accent ${
         active
-          ? "bg-brand-600 font-medium text-white"
-          : "text-white/65 hover:bg-white/8 hover:text-white"
+          ? "bg-desk-row font-semibold text-desk-text"
+          : "text-desk-secondary hover:bg-desk-hover hover:text-desk-text"
       }`}
     >
       {room.type === "dm" ? (
         <span className="relative shrink-0">
           <Avatar
             name={room.display_name}
-            size="sm"
+            size="xs"
             userId={room.dm_other_user_id}
-            className="!h-5 !w-5 !text-[9px]"
           />
           <PresenceDot
             online={online}
-            className="absolute -bottom-0.5 -right-0.5 ring-2 ring-[#131519]"
+            className="absolute -bottom-0.5 -right-0.5 ring-2 ring-desk-sidebar"
           />
         </span>
       ) : room.avatar_url ? (
-        <Avatar
-          name={room.display_name}
-          size="sm"
-          src={room.avatar_url}
-          className="!h-5 !w-5"
-        />
+        <Avatar name={room.display_name} size="xs" src={room.avatar_url} />
       ) : (
-        <span aria-hidden className="w-5 shrink-0 text-center text-[14px] leading-none">
-          {roomEmoji(room)}
+        <span
+          aria-hidden
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-desk-accent-border bg-desk-accent-soft text-center text-[11px] font-bold text-desk-accent-text"
+        >
+          {room.display_name.toLowerCase().includes("icc")
+            ? "ICC"
+            : roomEmoji(room)}
         </span>
       )}
-      <span className={`truncate ${unread && !active ? "font-semibold text-white" : ""}`}>
+      <span
+        className={`min-w-0 flex-1 truncate ${
+          unread && !active ? "font-semibold text-desk-text" : "font-medium"
+        }`}
+      >
         {room.display_name}
       </span>
-      <span className="ml-auto flex shrink-0 items-center gap-1">
-        {canPin && (
-          <button
-            type="button"
-            title={pinned ? "Unpin chat" : "Pin chat"}
-            aria-label={pinned ? "Unpin chat" : "Pin chat"}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              void setPinned(room.room_id, !pinned);
-            }}
-            className={`flex h-8 w-8 items-center justify-center rounded-md ${active ? "text-white/80 hover:bg-white/15" : "text-white/40 hover:bg-white/10 hover:text-white"}`}
-          >
-            {pinned ? (
-              <Pin className="size-3.5 fill-current" />
-            ) : (
-              <PinOff className="size-3.5 opacity-70" />
-            )}
-          </button>
-        )}
+      <span className="ml-auto flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          title={pinned ? "Unpin chat" : "Pin chat"}
+          aria-label={pinned ? "Unpin chat" : "Pin chat"}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            void setPinned(room.room_id, !pinned);
+          }}
+          className={`flex h-7 w-7 items-center justify-center rounded-md text-desk-faint transition-opacity hover:bg-desk-hover hover:text-desk-text ${
+            pinned
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          }`}
+        >
+          <Pin className={`size-3.5 ${pinned ? "fill-current" : ""}`} />
+        </button>
         {muted && (
-          <BellOff className="size-3 opacity-50" aria-label="Muted" />
+          <BellOff
+            className="size-3.5 opacity-0 group-hover:opacity-50 focus-visible:opacity-50"
+            aria-label="Muted"
+          />
         )}
-        {room.appointment_count != null && (
+        {room.appointment_count != null && room.appointment_count > 0 && (
           <span
-            className="flex items-center gap-0.5 text-[11px] tabular-nums opacity-70"
-            title={`${room.appointment_count} booked today (12:00 AM–12:00 AM US Eastern)`}
+            className="flex items-center gap-0.5 text-[12px] tabular-nums text-desk-faint"
+            title={`${room.appointment_count} booked today`}
           >
-            <CalendarDays className="size-3" aria-hidden />
+            <CalendarDays className="size-3.5" aria-hidden />
             {room.appointment_count}
           </span>
         )}
-        <UnreadBadge count={room.unread_count} active={active} muted={muted} />
+        <Badge count={room.unread_count} />
       </span>
     </Link>
   );
@@ -144,10 +161,8 @@ function SectionHeader({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="mt-4 mb-1 flex items-center justify-between px-2">
-      <p className="text-[12px] font-medium text-white/45">
-        {label}
-      </p>
+    <div className="mt-4 mb-1.5 flex items-center justify-between px-2.5">
+      <p className="desk-label">{label}</p>
       {action}
     </div>
   );
@@ -160,51 +175,54 @@ export function Sidebar({ profile }: { profile: Profile }) {
 
   const channels = rooms.filter((r) => r.type !== "dm");
   const dms = rooms.filter((r) => r.type === "dm");
-  // Admins, managers AND assistants can create groups (and delete their own);
-  // agents cannot start groups, only DM assistants.
   const canCreateGroup =
     hasAdminPowers(profile.role) ||
     profile.role === "manager" ||
     profile.role === "assistant";
   const nav = NAV.filter((n) => n.roles.includes(profile.role));
 
-  return (
-    <aside className="hidden sm:flex w-64 shrink-0 flex-col border-r border-white/5 bg-ink-grad text-white">
-      {/* A typographic monogram, not the 3D mark: a glossy object on a flat
-          dark panel was the loudest thing in the shell. */}
-      <Link
-        href="/rooms"
-        className="flex items-center gap-2.5 border-b border-white/10 px-3 py-3"
-      >
-        <span
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-600 text-[11px] font-bold tracking-tight text-white"
-          aria-hidden
-        >
-          ICC
-        </span>
-        <span className="text-[15px] font-semibold tracking-tight">Desk</span>
-      </Link>
+  const showStatus =
+    profile.role === "assistant" || profile.role === "manager";
 
-      <div className="flex-1 overflow-y-auto px-2 pb-3">
+  return (
+    <aside className="hidden w-72 shrink-0 flex-col border-r border-[#232938] bg-desk-sidebar text-desk-text sm:flex">
+      <div className="flex items-center gap-2 border-b border-[#232938] px-3 py-3">
+        <Link
+          href="/rooms"
+          aria-label="ICC Desk"
+          className="flex min-w-0 flex-1 items-center gap-2.5"
+        >
+          <img
+            src="/logo-sm.png"
+            alt=""
+            width={32}
+            height={32}
+            className="h-8 w-8 shrink-0 rounded-full object-cover"
+          />
+          <span className="text-[16px] font-bold tracking-tight">Desk</span>
+        </Link>
+        <OfficeClockButton dark />
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col px-2.5">
         <button
           type="button"
           onClick={() =>
             window.dispatchEvent(new CustomEvent(OPEN_SEARCH_EVENT))
           }
-          className="mt-3 flex w-full items-center gap-2 rounded-lg bg-white/8 px-2 py-1.5 text-[13px] text-white/60 transition-colors hover:bg-white/12 hover:text-white"
+          className="mt-3 flex h-10 w-full items-center gap-2 rounded-[10px] border border-desk-border bg-desk-alt px-2.5 text-[13px] text-desk-muted transition-colors hover:bg-desk-hover hover:text-desk-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-desk-accent"
         >
-          <Search className="size-4 shrink-0" />
-          <span className="flex-1 text-left">Search</span>
-          <span className="shrink-0 rounded border border-white/20 px-1 text-[10px] text-white/40">
-            {typeof navigator !== "undefined" &&
-            /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
-              ? "⌘K"
-              : "Ctrl+K"}
+          <Search className="size-4 shrink-0 opacity-70" />
+          <span className="min-w-0 flex-1 truncate text-left">
+            Search people and chats
+          </span>
+          <span className="shrink-0 rounded-md border border-desk-border px-1.5 py-0.5 text-[10px] tabular-nums text-desk-faint">
+            {shortcutHint()}
           </span>
         </button>
-        <AssistantStatusBoard dark />
+
         {nav.length > 0 && (
-          <nav className="mt-3 space-y-0.5">
+          <nav className="mt-3 grid grid-cols-2 gap-1.5">
             {nav.map((l) => {
               const active =
                 pathname === l.href || pathname.startsWith(`${l.href}/`);
@@ -212,12 +230,13 @@ export function Sidebar({ profile }: { profile: Profile }) {
                 <Link
                   key={l.href}
                   href={l.href}
-                  className={`block rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors ${
+                  className={`flex h-10 items-center justify-center gap-1.5 rounded-[10px] text-[12px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-desk-accent ${
                     active
-                      ? "bg-white/10 text-white"
-                      : "text-white/65 hover:bg-white/8 hover:text-white"
+                      ? "border border-desk-accent-border bg-desk-accent-soft text-desk-accent-text"
+                      : "border border-transparent bg-desk-alt text-desk-secondary hover:bg-desk-hover hover:text-desk-text"
                   }`}
                 >
+                  <span className="text-desk-accent-text">{l.icon}</span>
                   {l.label}
                 </Link>
               );
@@ -225,82 +244,96 @@ export function Sidebar({ profile }: { profile: Profile }) {
           </nav>
         )}
 
-        <RoomInvitesBanner dark />
-
-        <SectionHeader
-          label="Channels"
-          action={canCreateGroup ? <NewGroupButton compact dark /> : undefined}
-        />
-        <div className="space-y-0.5">
-          {channels.map((r) => (
-            <RoomRow
-              key={r.room_id}
-              room={r}
-              active={pathname === `/rooms/${r.room_id}`}
-            />
-          ))}
-          {channels.length === 0 && (
-            <p className="px-2 py-1 text-[12px] text-white/40">No channels yet</p>
-          )}
+        <div className="mt-3">
+          <AssistantStatusBoard dark />
         </div>
 
-        <SectionHeader
-          label="Direct messages"
-          action={
-            profile.contact_only_user_id ? undefined : <NewDmButton dark />
-          }
-        />
-        <div className="space-y-0.5">
-          {dms.map((r) => (
-            <RoomRow
-              key={r.room_id}
-              room={r}
-              active={pathname === `/rooms/${r.room_id}`}
-            />
-          ))}
-          {dms.length === 0 && (
-            <p className="px-2 py-1 text-[12px] text-white/40">
-              No direct messages yet
-            </p>
-          )}
+        <RoomInvitesBanner dark />
+
+        <div className="min-h-0 flex-1 overflow-y-auto pb-3">
+          <SectionHeader
+            label="Channels"
+            action={canCreateGroup ? <NewGroupButton compact dark /> : undefined}
+          />
+          <div className="space-y-0.5">
+            {channels.map((r) => (
+              <RoomRow
+                key={r.room_id}
+                room={r}
+                active={pathname === `/rooms/${r.room_id}`}
+              />
+            ))}
+            {channels.length === 0 && (
+              <p className="px-2 py-1 text-[12px] text-desk-faint">
+                No channels yet
+              </p>
+            )}
+          </div>
+
+          <SectionHeader
+            label="Direct messages"
+            action={
+              profile.contact_only_user_id ? undefined : <NewDmButton dark />
+            }
+          />
+          <div className="space-y-0.5">
+            {dms.map((r) => (
+              <RoomRow
+                key={r.room_id}
+                room={r}
+                active={pathname === `/rooms/${r.room_id}`}
+              />
+            ))}
+            {dms.length === 0 && (
+              <p className="px-2 py-1 text-[12px] text-desk-faint">
+                No direct messages yet
+              </p>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-t border-white/10 bg-white/[0.04] px-3 py-2.5">
-        <Link
-          href="/account"
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-white/10"
-          title="Account & password"
-        >
-          <span className="relative shrink-0">
-            <Avatar
-              name={publicDisplayName(profile)}
-              size="sm"
-              userId={profile.id}
-              className="!h-7 !w-7 !text-[10px]"
-            />
-            <PresenceDot
-              online={selfOnline}
-              className="absolute -bottom-0.5 -right-0.5 ring-2 ring-[#131519]"
-            />
-          </span>
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
-            {publicDisplayName(profile)}
-          </span>
-        </Link>
-        {(profile.role === "assistant" || profile.role === "manager") && (
-          <AssistantStatusControl compact />
-        )}
-        <form action={signOut}>
-          <button
-            type="submit"
-            className="rounded-md p-1.5 text-white/60 hover:bg-white/10 hover:text-white"
+      <div className="border-t border-[#232938] bg-desk-footer px-2.5 py-2.5">
+        <div className="flex items-start gap-2">
+          <Link
+            href="/account"
+            className="mt-0.5 shrink-0 rounded-[9px] p-0.5 hover:bg-desk-hover"
+            title="Account & password"
+            aria-label={`Account · ${publicDisplayName(profile)}`}
+          >
+            <span className="relative block">
+              <Avatar
+                name={publicDisplayName(profile)}
+                size="sm"
+                userId={profile.id}
+              />
+              <PresenceDot
+                online={selfOnline}
+                className="absolute -bottom-0.5 -right-0.5 ring-2 ring-desk-footer"
+              />
+            </span>
+          </Link>
+          <div className="min-w-0 flex-1">
+            {showStatus ? (
+              <AssistantStatusControl compact />
+            ) : (
+              <Link
+                href="/account"
+                className="block truncate text-[13px] font-medium hover:underline"
+                title="Account & password"
+              >
+                {publicDisplayName(profile)}
+              </Link>
+            )}
+          </div>
+          <SignOutButton
+            className="mt-0.5 rounded-[9px] p-1.5 text-desk-muted hover:bg-desk-hover hover:text-desk-text disabled:opacity-50"
             aria-label="Sign out"
             title="Sign out"
           >
             <SignOutIcon />
-          </button>
-        </form>
+          </SignOutButton>
+        </div>
       </div>
     </aside>
   );

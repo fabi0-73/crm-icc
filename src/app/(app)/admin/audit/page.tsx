@@ -46,7 +46,9 @@ export default async function AuditPage() {
           {(logs ?? []).map((log) => (
             <tr key={log.id} className="align-top">
               <Td className="whitespace-nowrap text-muted">
-                {new Date(log.created_at).toLocaleString()}
+                {new Date(log.created_at).toLocaleString("en-US", {
+                  timeZone: "Europe/Tirane",
+                })}
               </Td>
               <Td>
                 {log.actor_id

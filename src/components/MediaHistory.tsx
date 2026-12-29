@@ -41,9 +41,21 @@ function formatBytes(n: number | null): string {
 function formatWhen(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (d.toDateString() === now.toDateString()) return time;
-  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+  const zone = "Europe/Tirane";
+  const day = (value: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(value);
+  const time = d.toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: zone,
+  });
+  if (day(d) === day(now)) return time;
+  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: zone })}, ${time}`;
 }
 
 /**

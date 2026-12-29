@@ -41,14 +41,37 @@ fi
 "${SCP[@]}" "$BUNDLE" "$USER@$HOST:/tmp/$BUNDLE"
 
 "${SSH[@]}" "$USER@$HOST" "
-  set -e
+  set -euo pipefail
   cd $APP_DIR
-  # remove code dirs so deleted files don't linger; env/node_modules survive
-  rm -rf src supabase scripts docs public ops
-  tar xzf /tmp/$BUNDLE -C $APP_DIR
+  # Unpack beside the live tree first. A failed extract must not delete
+  # the running source. The live .next stays until the new build succeeds.
+  rm -rf /tmp/crm-unpack
+  mkdir -p /tmp/crm-unpack
+  tar xzf /tmp/$BUNDLE -C /tmp/crm-unpack
   rm -f /tmp/$BUNDLE
-  npm ci --no-audit --no-fund 2>&1 | tail -1
-  BUILD_ID='$BUILD_ID' npx next build 2>&1 | tail -5
+  if [ ! -d /tmp/crm-unpack/src ] || [ ! -d /tmp/crm-unpack/supabase ]; then
+    echo 'UNPACK FAILED — live source left in place'
+    rm -rf /tmp/crm-unpack
+    exit 1
+  fi
+  rm -rf src supabase scripts docs public ops
+  cp -a /tmp/crm-unpack/. $APP_DIR/
+  rm -rf /tmp/crm-unpack
+  npm ci --no-audit --no-fund
+  rm -rf .next-build
+  # Build beside the live tree. The running server keeps reading .next
+  # until this build finishes and the directories are swapped.
+  if ! NEXT_DIST_DIR=.next-build BUILD_ID='$BUILD_ID' npx next build > /tmp/crm-next-build.log 2>&1; then
+    echo 'BUILD FAILED — live .next left in place'
+    tail -20 /tmp/crm-next-build.log
+    rm -rf .next-build
+    exit 1
+  fi
+  tail -5 /tmp/crm-next-build.log
+  rm -rf .next-prev
+  if [ -d .next ]; then mv .next .next-prev; fi
+  mv .next-build .next
+  rm -rf .next-prev
   # keep files owned by the service user once it exists (Step 6 hardening)
   id -u crmicc >/dev/null 2>&1 && chown -R crmicc: $APP_DIR
   systemctl restart $SERVICE
