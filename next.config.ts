@@ -104,6 +104,13 @@ const nextConfig: NextConfig = {
           { key: "Cache-Control", value: "public, max-age=2592000" },
         ],
       },
+      // Versioned folder, so the emoji font stays cached across deploys.
+      {
+        source: "/fonts/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        ],
+      },
       {
         source: "/:path*",
         headers: [

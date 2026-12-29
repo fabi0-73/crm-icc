@@ -72,6 +72,9 @@ export const themeInitScript = `(function(){try{var k=${JSON.stringify(
   DEFAULT_THEME,
 )};}var d=t==="dark"||(t==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var e=document.documentElement;if(d){e.classList.add("dark");}else{e.classList.remove("dark");}var m=document.querySelector('meta[name="theme-color"]');if(!m){m=document.createElement("meta");m.setAttribute("name","theme-color");(document.head||e).appendChild(m);}m.setAttribute("content",d?"#16181d":"#f6f5f2");}catch(_){}})();`;
 
+/** Turns on the bundled emoji font on Windows, Linux and Android. */
+export const emojiInitScript = `(function(){try{var u=navigator.userAgent||"";if(/Windows|Linux|Android|CrOS/.test(u)&&window.CSS&&CSS.supports("font-tech(color-COLRv1)")){document.documentElement.setAttribute("data-emoji","icc")}}catch(_){}})();`;
+
 /** Registers the PWA service worker as early as possible (helps PWABuilder / Lighthouse detect it). */
 /**
  * Registers the SW early and recovers from poisoned chunk caches:

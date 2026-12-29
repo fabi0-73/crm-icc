@@ -5,7 +5,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { ErrorReporter } from "@/components/ErrorReporter";
 import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
 import { TextEditContextMenu } from "@/components/TextEditContextMenu";
-import { serviceWorkerInitScript, themeInitScript } from "@/lib/theme";
+import { emojiInitScript, serviceWorkerInitScript, themeInitScript } from "@/lib/theme";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -50,10 +50,11 @@ export default function RootLayout({
       <head>
         {/* Sets .dark before first paint so light mist cannot flash. */}
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script dangerouslySetInnerHTML={{ __html: emojiInitScript }} />
       </head>
       <body
         className="font-sans"
-        style={{ "--font-sans": "var(--font-inter)" } as React.CSSProperties}
+        style={{ "--font-sans": "var(--font-inter), var(--emoji-font)" } as React.CSSProperties}
       >
         <script dangerouslySetInnerHTML={{ __html: serviceWorkerInitScript }} />
         <ErrorReporter />
