@@ -26,6 +26,8 @@ import {
 } from "@supabase/supabase-js";
 import webpush from "web-push";
 import { publicDisplayName } from "@/lib/display-name";
+import { startScreenShareWatch } from "@/lib/push/screen-share-watch";
+import { SCREEN_SHARE_ROOM_ID } from "@/lib/screen-share-roster";
 
 type MessageRow = {
   id: string;
@@ -156,6 +158,20 @@ export function startPushSender(): void {
     markAnswered,
     wasAnswered,
   };
+
+  startScreenShareWatch(supabase, (alert) =>
+    sendToUsers(
+      supabase,
+      alert.userIds,
+      withIcons({
+        title: alert.title,
+        body: alert.body,
+        url: `/rooms/${SCREEN_SHARE_ROOM_ID}`,
+        tag: alert.tag,
+        type: "message",
+      }),
+    ),
+  );
 
   // `supabase` above stays for the database lookups and cleanup; the realtime
   // subscription gets its own disposable clients (see keepSubscribed).

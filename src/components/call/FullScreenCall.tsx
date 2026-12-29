@@ -6,6 +6,8 @@ import { useCall } from "@/components/call/CallProvider";
 import { CallGrid } from "@/components/call/CallGrid";
 import { useDuration } from "@/components/call/useDuration";
 import { SharingPanel } from "@/components/call/SharingPanel";
+import { ScreenShareRosterPanel } from "@/components/call/ScreenShareRosterPanel";
+import { canManageScreenShareRoster, SCREEN_SHARE_ROOM_ID } from "@/lib/screen-share-roster";
 import {
   CamIcon,
   CamOffIcon,
@@ -46,6 +48,7 @@ export function FullScreenCall() {
     toggleRecording,
     recorders,
     setView,
+    userRole,
   } = useCall();
   const isGroup = Boolean(call?.group);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -230,7 +233,12 @@ export function FullScreenCall() {
 
       <div className="relative flex-1 min-h-0 bg-ink-soft">
         {isGroup ? (
-          <CallGrid chrome={chrome} onStageChange={setGroupStage} />
+          <>
+            <CallGrid chrome={chrome} onStageChange={setGroupStage} />
+            {call.roomId === SCREEN_SHARE_ROOM_ID && canManageScreenShareRoster(userRole) && (
+              <ScreenShareRosterPanel onStage={groupStage} />
+            )}
+          </>
         ) : showVideo ? (
           <>
             {/* Muted on purpose: the provider's persistent <audio> element

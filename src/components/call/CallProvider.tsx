@@ -64,6 +64,7 @@ import { CallLobby } from "@/components/call/CallLobby";
 import { FloatingCallTile } from "@/components/call/FloatingCallTile";
 import { FullScreenCall } from "@/components/call/FullScreenCall";
 import { PeerAudioSinks } from "@/components/call/CallGrid";
+import { ScreenShareMissingAlerts } from "@/components/call/ScreenShareMissingAlerts";
 import { ScreenshareIdleNotices } from "@/components/presence/ScreenshareIdleNotices";
 import { X } from "lucide-react";
 import type { Role } from "@/lib/types";
@@ -3073,6 +3074,7 @@ export function CallProvider({
       {onCall && phase === "in-call" && (
         <ScreenshareIdleNotices compact={view === "mini"} />
       )}
+      <ScreenShareMissingAlerts />
       {notice && (
         <div
           role="status"

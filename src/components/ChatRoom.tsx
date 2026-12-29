@@ -53,6 +53,8 @@ import {
   setMessagePinned,
 } from "@/app/actions/rooms";
 import { CallButton } from "@/components/call/CallButton";
+import { ScreenShareRosterButton } from "@/components/call/ScreenShareRosterButton";
+import { canManageScreenShareRoster, SCREEN_SHARE_ROOM_ID } from "@/lib/screen-share-roster";
 import { JoinCallButton } from "@/components/call/JoinCallButton";
 import { useCall } from "@/components/call/CallProvider";
 import { useRooms } from "@/components/rooms/RoomsProvider";
@@ -1667,6 +1669,9 @@ export function ChatRoom({
           >
             <Search className="size-5" />
           </button>
+        )}
+        {roomId === SCREEN_SHARE_ROOM_ID && canManageScreenShareRoster(currentUserRole) && (
+          <ScreenShareRosterButton members={members} />
         )}
         {canOpenAppointments && (
           <Link
