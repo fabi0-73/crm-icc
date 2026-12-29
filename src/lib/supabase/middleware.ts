@@ -15,11 +15,11 @@ function hasSessionCookie(request: NextRequest) {
     );
 }
 
-function authCheckUnavailable(error: { message: string; status?: number } | null) {
+function authCheckUnavailable(error: { message: string; status?: number; name?: string } | null) {
   if (!error) return false;
+  if (error.name === "AuthRetryableFetchError") return true;
   const status = error.status ?? 0;
-  if (status === 0 || status >= 500) return true;
-  return /timeout|fetch failed|network|temporar/i.test(error.message);
+  return status >= 500 || status === 429;
 }
 
 function isPublic(pathname: string) {
@@ -133,10 +133,23 @@ export async function updateSession(request: NextRequest) {
 
   // A timed-out sign-in check is not a logout. Keep the cookies and let
   // the caller retry, so a short overload does not bounce people to login.
-  if (!user && hasSessionCookie(request) && authCheckUnavailable(authError)) {
-    const unavailable = new NextResponse("Sign-in check timed out. Try again.", {
+  if (
+    !user &&
+    !isPublic(pathname) &&
+    pathname !== "/auth/signout" &&
+    hasSessionCookie(request) &&
+    authCheckUnavailable(authError)
+  ) {
+    const page = pathname.startsWith("/api/") || request.method !== "GET"
+      ? "Sign-in check timed out. Try again."
+      : '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="3"><body style="background:#14171f;color:#e8ecf2;font-family:system-ui;display:grid;place-items:center;height:90vh">Reconnecting to ICC Desk…</body>';
+    const unavailable = new NextResponse(page, {
       status: 503,
-      headers: { "Retry-After": "2", "Cache-Control": "no-store" },
+      headers: {
+        "Retry-After": "3",
+        "Cache-Control": "no-store",
+        "Content-Type": page.startsWith("<") ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+      },
     });
     response.cookies.getAll().forEach(({ name, value, ...options }) => {
       unavailable.cookies.set(name, value, options);
