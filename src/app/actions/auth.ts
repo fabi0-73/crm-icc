@@ -47,11 +47,14 @@ export async function signIn(
     data: { user },
   } = await supabase.auth.getUser();
   if (user) {
-    const { data: profile } = await supabase
+    const { data: profile, error: profileError } = await supabase
       .from("profiles")
       .select("is_active, role")
       .eq("id", user.id)
       .maybeSingle();
+    if (profileError) {
+      return { error: "ICC Desk could not check this account. Try again." };
+    }
     if (!profile?.is_active) {
       await supabase.auth.signOut({ scope: "local" });
       return { error: DEACTIVATED };

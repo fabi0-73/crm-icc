@@ -28,7 +28,19 @@ export default async function AppLayout({
   let ctx;
   try {
     ctx = await requireProfile();
-  } catch {
+  } catch (err) {
+    // A timed-out profile read is not a deactivation. Keep the session
+    // and ask the person to reload, instead of signing them out.
+    if (err instanceof Error && err.message === "Profile unavailable") {
+      return (
+        <main className="flex min-h-dvh items-center justify-center bg-hero px-4 text-center text-white">
+          <div>
+            <p className="text-lg font-semibold">ICC Desk is busy. Reload in a moment.</p>
+            <p className="mt-2 text-sm text-white/70">Your account is still signed in.</p>
+          </div>
+        </main>
+      );
+    }
     // The session is real but unusable (deactivated or missing profile).
     // Clear it in the route handler — a layout cannot write cookies, and
     // /login would bounce this still-valid session back to /rooms.
