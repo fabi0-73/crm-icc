@@ -4,8 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "@/components/Avatar";
 import { useCall } from "@/components/call/CallProvider";
 import { CallGrid } from "@/components/call/CallGrid";
-import { CallParticipants } from "@/components/call/CallParticipants";
-import { ScreenshareRoster } from "@/components/call/ScreenshareRoster";
 import { useDuration } from "@/components/call/useDuration";
 import { SharingPanel } from "@/components/call/SharingPanel";
 import {
@@ -18,14 +16,12 @@ import {
   NoiseIcon,
   ScreenShareIcon,
 } from "@/components/icons";
-import { ClipboardCheck, Maximize, Minimize, Users } from "lucide-react";
+import { Maximize, Minimize } from "lucide-react";
 
 /** Theater mode: how long the pointer may rest before the bars fade. */
 const IDLE_MS = 2500;
 
 export function FullScreenCall() {
-  const [showPeople, setShowPeople] = useState(false);
-  const [showRoster, setShowRoster] = useState(false);
   const {
     call,
     phase,
@@ -50,9 +46,7 @@ export function FullScreenCall() {
     toggleRecording,
     recorders,
     setView,
-    userRole,
   } = useCall();
-  const supervisor = userRole === "admin" || userRole === "owner" || userRole === "manager";
   const isGroup = Boolean(call?.group);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement>(null);
@@ -85,7 +79,7 @@ export function FullScreenCall() {
       if (idleTimer.current) clearTimeout(idleTimer.current);
     };
   }, [theater, wake]);
-  const chrome = !theater || !idle || showPeople || showRoster;
+  const chrome = !theater || !idle;
   const barEvents = theater
     ? {
         onPointerEnter: () => {
@@ -178,12 +172,6 @@ export function FullScreenCall() {
       onPointerDown={theater ? wake : undefined}
       onKeyDown={theater ? wake : undefined}
     >
-      {showPeople && call.group && (
-        <CallParticipants onClose={() => setShowPeople(false)} />
-      )}
-      {showRoster && call.group && supervisor && (
-        <ScreenshareRoster onClose={() => setShowRoster(false)} />
-      )}
       {/* The page draws under the notch (viewport-fit=cover), so the
           minimize button needs the inset or it sits under the status bar. */}
       <div
@@ -330,30 +318,6 @@ export function FullScreenCall() {
             label={camOff ? "Camera on" : "Camera off"}
           >
             {camOff ? <CamOffIcon /> : <CamIcon />}
-          </CallControlButton>
-        )}
-        {phase === "in-call" && call.group && (
-          <CallControlButton
-            onClick={() => {
-              setShowRoster(false);
-              setShowPeople((v) => !v);
-            }}
-            active={showPeople}
-            label="Participants"
-          >
-            <Users className="size-[22px]" />
-          </CallControlButton>
-        )}
-        {phase === "in-call" && call.group && supervisor && (
-          <CallControlButton
-            onClick={() => {
-              setShowPeople(false);
-              setShowRoster((v) => !v);
-            }}
-            active={showRoster}
-            label="Who's in"
-          >
-            <ClipboardCheck className="size-[22px]" />
           </CallControlButton>
         )}
         {phase === "in-call" && (canShareScreen || sharing) && (
